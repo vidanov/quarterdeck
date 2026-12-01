@@ -90,6 +90,7 @@ def test_login_endpoint_uses_the_profile_account(store, monkeypatch):
     assert result == {"ok": True}
     assert f"--identity-provider {SU}" in launched[0] and "--region eu-central-1" in launched[0]
     assert "--license pro" in launched[0]
+    assert launched[0].startswith("kiro-cli logout >/dev/null 2>&1; kiro-cli login ")  # login refuses over a live one
     assert watched and watched[0][0] == "Free"
 
 

@@ -6973,7 +6973,16 @@ def kiro_login(payload: dict):
     if region:
         cmd_parts += ["--region", region]
 
-    command = " ".join(shlex.quote(p) for p in cmd_parts)
+    # kiro-cli refuses to log in over a live login ("Already logged in, please
+    # logout with kiro-cli logout first"). Keep the live login's newest tokens
+    # in the profile it belongs to, then log out in the same Terminal command.
+    try:
+        live_rows = _dump_auth_rows()
+    except Exception:
+        live_rows = []
+    if live_rows:
+        _save_live_into_snapshot(live_rows)
+    command = "kiro-cli logout >/dev/null 2>&1; " + " ".join(shlex.quote(p) for p in cmd_parts)
     if relogin and moved:
         command += " && kiro-cli profile"
     # Use configured terminal from settings, fall back to "terminal"
