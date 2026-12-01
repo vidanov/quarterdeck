@@ -48,3 +48,26 @@ def test_deleting_a_running_v3_session_ends_it_first(calls, monkeypatch, tmp_pat
     assert r["ok"] and not d.exists()
     assert killed == [("sess_abc", False)]
     assert ("detach", "sess_abc") in calls and "inv" in calls
+
+
+def test_archiving_a_v3_session_without_a_process_marks_it(calls, monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "_ARCHIVED_SESSIONS_FILE", tmp_path / "archived.json")
+    monkeypatch.setattr(api.acp_observer, "is_attached", lambda sid: False)
+    monkeypatch.setattr(api.tmux, "is_managed", lambda sid: False)
+    monkeypatch.setattr(api.v3mod, "session_dir", lambda sid: tmp_path)
+    r = api.kill_session("sess_done")
+    assert r == {"ok": True, "mode": "archive"}
+    marks = api._archived_sessions()
+    assert "sess_done" in marks and "inv" in calls
+    # Listed as done while untouched; shown again once written to after that.
+    assert api._is_marked_archived("sess_done", marks, marks["sess_done"] - 10)
+    assert not api._is_marked_archived("sess_done", marks, marks["sess_done"] + 10)
+
+
+def test_archiving_an_unknown_v3_session_fails(calls, monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "_ARCHIVED_SESSIONS_FILE", tmp_path / "archived.json")
+    monkeypatch.setattr(api.acp_observer, "is_attached", lambda sid: False)
+    monkeypatch.setattr(api.tmux, "is_managed", lambda sid: False)
+    monkeypatch.setattr(api.v3mod, "session_dir", lambda sid: None)
+    assert "error" in api.kill_session("sess_gone")
+    assert api._archived_sessions() == {}

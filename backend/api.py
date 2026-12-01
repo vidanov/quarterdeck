@@ -2432,6 +2432,7 @@ def _do_sessions_scan() -> dict:
             break
 
     # Third pass: V3 sessions (workspace-hash directory layout)
+    archived_marks = _archived_sessions()
     v3_sessions = sorted(
         v3mod.all_v3_sessions(),
         key=lambda t: (t[1] / "session.json").stat().st_mtime if (t[1] / "session.json").exists() else 0,
@@ -2452,6 +2453,9 @@ def _do_sessions_scan() -> dict:
 
         raw_title = meta.get("title") or "Untitled"
         status = v3mod.detect_status(v3_id)
+        if (not acp_observer.is_attached(v3_id)
+                and _is_marked_archived(v3_id, archived_marks, _v3_jsonl_mtime(v3_id))):
+            status = "done"
         last_msg = v3mod.last_message(v3_id)
         ctx_pct = v3mod.context_pct(v3_id)
 
@@ -6064,6 +6068,12 @@ def kill_session(session_id: str, force: bool = False):
     # with "Session not active", so ending (archiving) it looked broken.
     if v3mod.is_v3_session(session_id) and was_observed:
         return {"ok": True, "mode": "detach"}
+    if v3mod.is_v3_session(session_id):
+        if not v3mod.session_dir(session_id):
+            return {"error": "Session not found"}
+        _mark_archived(session_id)
+        _invalidate_sessions_cache()
+        return {"ok": True, "mode": "archive"}
 
     lock_data = read_lock(session_id)
     if lock_data is None:
@@ -6081,6 +6091,45 @@ def kill_session(session_id: str, force: bool = False):
     tmux.kill(session_id)
     _invalidate_sessions_cache()
     return {"ok": True, "mode": "signal", "pid": pid}
+
+
+# V3 sessions with no process Quarterdeck can end (finished runs, scheduled
+# routines) used to stay in the Active list for good: ending one failed with
+# "Session not active". Archiving one records it here, and the list reports it
+# as done, which is what V1 sessions without a process already are. A session
+# written to after it was archived (resumed in a terminal) shows again.
+_ARCHIVED_SESSIONS_FILE = STATE_DIR / "archived-sessions.json"
+
+
+def _archived_sessions() -> dict:
+    try:
+        data = json.loads(_ARCHIVED_SESSIONS_FILE.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _mark_archived(session_id: str) -> None:
+    data = _archived_sessions()
+    data[session_id] = time.time()
+    try:
+        _atomic_write_json(_ARCHIVED_SESSIONS_FILE, data)
+    except Exception:
+        pass
+
+
+def _unmark_archived(session_id: str) -> None:
+    data = _archived_sessions()
+    if data.pop(session_id, None) is not None:
+        try:
+            _atomic_write_json(_ARCHIVED_SESSIONS_FILE, data)
+        except Exception:
+            pass
+
+
+def _is_marked_archived(session_id: str, marks: dict, modified: float) -> bool:
+    at = marks.get(session_id)
+    return at is not None and modified <= at
 
 
 @app.post("/api/sessions/{session_id}/restart-here")
@@ -6347,6 +6396,7 @@ def delete_session(session_id: str, payload: dict = None):
             return {"ok": True, "deleted": []}
         import shutil as _shutil
         _shutil.rmtree(str(d), ignore_errors=True)
+        _unmark_archived(session_id)
         _remove_favourites({session_id})
         tmux.clear_gate(session_id)
         _invalidate_projects_cache()
@@ -9589,6 +9639,9 @@ def organize_preview(keep: int = 5, include_captain: bool = False):
             "turns": turns,
         }
 
+        # Already ended: nothing to archive, and not in the Active list.
+        if status == "done":
+            continue
         # Protected: never auto-archive.
         if sid in fav_ids:
             protected.append({**base, "score": 999, "reason": "favourite — pinned to keep", "decision": "keep"})

@@ -1024,6 +1024,7 @@ function OrganizePanel({ open, onClose, onArchived }) {
   const [data, setData] = useState(null)
   const [selected, setSelected] = useState(() => new Set())  // ids to archive
   const [working, setWorking] = useState(false)
+  const [progress, setProgress] = useState(0)
 
   const load = useCallback((k, inclCaptain) => {
     setLoading(true)
@@ -1069,20 +1070,28 @@ function OrganizePanel({ open, onClose, onArchived }) {
     load(keep, next)
   }
 
-  const doArchive = () => {
+  const doArchive = async () => {
     const ids = [...selected]
     if (ids.length === 0) return
     setWorking(true)
-    // Sequential kills with a small gap — each ends a tmux process and races
-    // for correlation if fired all at once.
-    ids.reduce((chain, id, i) => chain.then(() => new Promise(resolve => {
-      setTimeout(() => { api.killSession(id).then(resolve).catch(resolve) }, i * 150)
-    })), Promise.resolve()).then(() => {
-      setWorking(false)
-      notify(`Archived ${ids.length} session${ids.length === 1 ? '' : 's'} — resumable from Archive`)
-      if (onArchived) onArchived()
-      onClose()
-    })
+    setProgress(0)
+    // Sequential kills with a small fixed gap — each ends a tmux process and
+    // races for correlation if fired all at once. The gap used to be i * 150
+    // ms on top of the chain, so it grew with every session: 35 sessions
+    // waited about 90 s and the dialog sat on "Archiving…".
+    let failed = 0
+    for (let i = 0; i < ids.length; i++) {
+      if (i) await new Promise(r => setTimeout(r, 100))
+      const d = await api.killSession(ids[i]).catch(() => ({ error: 'unreachable' }))
+      if (d?.error) failed++
+      setProgress(i + 1)
+    }
+    setWorking(false)
+    const done = ids.length - failed
+    notify(`Archived ${done} session${done === 1 ? '' : 's'} — resumable from Archive` +
+      (failed ? `; ${failed} could not be archived` : ''), failed ? 'error' : 'info')
+    if (onArchived) onArchived()
+    onClose()
   }
 
   if (!open) return null
@@ -1163,7 +1172,7 @@ function OrganizePanel({ open, onClose, onArchived }) {
               <button className="launcher-cancel" onClick={onClose}>Cancel</button>
               <button className="dispatch-btn" disabled={working || selected.size === 0}
                       onClick={doArchive}>
-                {working ? 'Archiving…' : `Archive ${selected.size} selected`}
+                {working ? `Archiving ${progress}/${selected.size}…` : `Archive ${selected.size} selected`}
               </button>
             </div>
           </>

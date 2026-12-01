@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-01
 
+### Organize sessions no longer hangs on "Archiving…"
+
+**Root cause fixed**: `OrganizePanel.doArchive` waited `i * 150` ms before each kill on top of the sequential chain, so the delay grew with every session: 35 sessions waited about 90 s with no progress shown. The proposal also listed sessions already ended (V1 `done`), and V3 sessions with no process to end failed with "Session not active", so they stayed in the Active list.
+
+**backend/api.py**: `/api/organize/preview` skips `done` sessions. Ending a V3 session with no process records it in `~/.osa-kiro/archived-sessions.json`; the list reports it as `done` until its `messages.jsonl` is written again. **Launcher.jsx**: fixed 100 ms gap, "Archiving n/N…" progress, and a count of failures in the toast.
+
 ### Delete, end and new-chat no longer flicker or come back
 
 **Root cause fixed**: `kill_session`, `dismiss_session` and `delete_session` never called `_invalidate_sessions_cache()`, so `/api/sessions` served the removed session for up to 5 s and the next poll put the card back. The UI cleared its `killing` hide flag as soon as a poll showed the session archived, and the stale cache then listed it again. Ending an ACP-observed V3 session fell through to the V1 lock lookup and failed with "Session not active", so archiving it looked broken. Deleting a V3 session removed its folder under a live kiro-cli.
