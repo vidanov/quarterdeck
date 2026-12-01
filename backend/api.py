@@ -8124,6 +8124,28 @@ def _profile_by_state_arn() -> str:
     return ""
 
 
+def _live_login_is_new() -> bool:
+    """True when the live login's start URL belongs to no saved profile.
+
+    Drift comes from a running session writing back the refreshed login of a
+    saved account, so its start URL is a saved one. A start URL no profile has
+    can only come from a deliberate new login. Raises when the DB is busy.
+    """
+    live_url = _token_start_url(_dump_auth_rows())
+    if not live_url:
+        return False
+    for data_path in _PROFILES_DIR.glob("*.jsonl"):
+        if data_path.stem == "_previous":
+            continue
+        try:
+            rows = [json.loads(line) for line in data_path.read_text().splitlines() if line.strip()]
+        except (OSError, ValueError):
+            continue
+        if _same_start_url(_token_start_url(rows), live_url):
+            return False
+    return True
+
+
 def _ensure_selected_profile() -> None:
     """Re-apply the chosen profile if the live login drifted away from it.
 
@@ -8141,6 +8163,11 @@ def _ensure_selected_profile() -> None:
         return
     try:
         if _active_profile_name() == selected:
+            return
+        if _live_login_is_new():
+            # A login made by hand in a terminal (e.g. at a moved Identity
+            # Center's new start URL). Re-applying would throw it away.
+            _set_selected_profile("")
             return
     except Exception:
         return  # DB busy — do not guess

@@ -43,6 +43,7 @@ def test_no_drift_when_live_login_is_the_chosen_one(chosen, monkeypatch):
 
 
 def test_spawn_reapplies_the_chosen_profile_only_when_it_drifted(chosen, monkeypatch):
+    monkeypatch.setattr(api_mod, "_live_login_is_new", lambda: False)
     monkeypatch.setattr(api_mod, "_active_profile_name", lambda: "StormDE_Free")
     api_mod._ensure_selected_profile()
     assert chosen == []
@@ -90,3 +91,28 @@ def test_guess_is_flagged_so_the_ui_does_not_promise_a_reapply(tmp_path, monkeyp
     monkeypatch.setattr(api_mod, "_profile_by_state_arn", lambda: "StormDE_Free")
     monkeypatch.setattr(api_mod, "_profile_meta_path", lambda n: tmp_path / f"{n}.meta.json")
     assert api_mod.current_profile()["guessed"] is True
+
+
+def _token_rows(start_url):
+    return [{"key": "kirocli:odic:token",
+             "value": json.dumps({"refresh_token": "r", "start_url": start_url})}]
+
+
+def test_new_login_at_an_unknown_start_url_is_not_overwritten(chosen, tmp_path, monkeypatch):
+    """A hand-made login at a moved Identity Center's new URL must survive a spawn."""
+    monkeypatch.setattr(api_mod, "_PROFILES_DIR", tmp_path)
+    (tmp_path / "StormDE_Free.jsonl").write_text(json.dumps(_token_rows("https://old.awsapps.com/start")[0]) + "\n")
+    monkeypatch.setattr(api_mod, "_active_profile_name", lambda: "")
+    monkeypatch.setattr(api_mod, "_dump_auth_rows", lambda: _token_rows("https://new.awsapps.com/start"))
+    api_mod._ensure_selected_profile()
+    assert chosen == []
+    assert api_mod._selected_profile() == ""
+
+
+def test_drift_to_a_saved_start_url_is_still_reapplied(chosen, tmp_path, monkeypatch):
+    monkeypatch.setattr(api_mod, "_PROFILES_DIR", tmp_path)
+    (tmp_path / "StormDE_Free.jsonl").write_text(json.dumps(_token_rows("https://old.awsapps.com/start")[0]) + "\n")
+    monkeypatch.setattr(api_mod, "_active_profile_name", lambda: "")
+    monkeypatch.setattr(api_mod, "_dump_auth_rows", lambda: _token_rows("https://old.awsapps.com/start/"))
+    api_mod._ensure_selected_profile()
+    assert chosen == ["StormDE_Free"]
