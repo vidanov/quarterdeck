@@ -431,7 +431,7 @@ export default function App() {
   // ghost (before the server answers), `pending:<nonce>` (tmux is up, kiro-cli
   // has no id yet) and finally the real session. The view moves with it, and
   // anything typed on the way waits in `outbox` until the session is idle.
-  // { ghostId, nonce, id, outbox: string[], sending: bool, sentAt: number }
+  // { ghostId, nonce, id, outbox: {text, attachments}[], sending: bool, sentAt: number }
   const [newChat, setNewChat] = useState(null)
   const newChatSession = useMemo(() => {
     if (!newChat) return null
@@ -469,10 +469,16 @@ export default function App() {
       if (newChat.sentAt) setNewChat(c => c && { ...c, sentAt: 0 })
       return
     }
-    if (!newChat.outbox.length) { setNewChat(null); return }
-    const [text, ...rest] = newChat.outbox
+    // Done only once the view sits on the real session: cleared while it still
+    // shows the ghost or `pending:`, the panel saw the id change without the
+    // chat key and dropped whatever had been typed but not yet sent.
+    if (!newChat.outbox.length) {
+      if (!selected || !inNewChat(selected.id) || selected.id === s.id) setNewChat(null)
+      return
+    }
+    const [item, ...rest] = newChat.outbox
     setNewChat(c => c && { ...c, sending: true })
-    api.sendInput(s.id, text, [])
+    api.sendInput(s.id, item.text, item.attachments || [])
       .then(d => {
         if (d.error) throw new Error(d.error)
         setNewChat(c => c && { ...c, outbox: rest, sending: false, sentAt: Date.now() })
@@ -482,15 +488,15 @@ export default function App() {
         setNewChat(null)
         notify(`Send failed: ${err.message || 'backend unreachable'} — ${newChat.outbox.length} message(s) not delivered`, 'error')
       })
-  }, [newChatSession, newChat])
+  }, [newChatSession, newChat, selected?.id])
   // Fallback clock: a poll can miss the busy phase of a very short turn.
   useEffect(() => {
     if (!newChat?.sentAt) return
     const t = setTimeout(() => refreshBurst([0]), 4200)
     return () => clearTimeout(t)
   }, [newChat?.sentAt])
-  const queueEarly = useCallback((text) =>
-    setNewChat(c => c && { ...c, outbox: [...c.outbox, text] }), [])
+  const queueEarly = useCallback((text, attachments = []) =>
+    setNewChat(c => c && { ...c, outbox: [...c.outbox, { text, attachments }] }), [])
   const [returnView, setReturnView] = useState(null) // view to return to when closing expanded detail
   // Focus mode: grid collapses to a thin attention strip, panel takes full width.
   // Different from expanded (which overlays): the grid stays visible.
@@ -2508,7 +2514,7 @@ export default function App() {
         {selected && typeof selected === 'object' && <DetailPanel session={sessions.find(s => s.id === selected.id) || selected} onClose={() => { 
           if (returnView) { changeSessionViewMode(returnView); setReturnView(null) }
           selectSession(null); setFocusMode(false)
-        }} onTakeover={handleTakeover} onResume={handleResumeSession} onRefresh={fetchSessions} onSelect={selectSession} options={options} expanded={expanded} onToggleExpand={() => setExpanded(v => !v)} focusMode={focusMode} onToggleFocus={toggleFocus} paneTheme={paneTheme} sessions={shownActiveWithFav} onNewSession={(cwd) => { if (expanded) setExpanded(false); setLauncherOpen(true); if (cwd) setLauncherCwd(cwd) }} onNewChat={handleNewChat} earlyOutbox={inNewChat(selected.id) ? newChat.outbox : undefined} onEarlySend={inNewChat(selected.id) ? queueEarly : undefined} onRestartHere={handleRestartHere} fromWall={returnView === 'wall'} favourites={favourites} onToggleFavourite={handleToggleFavourite} />}
+        }} onTakeover={handleTakeover} onResume={handleResumeSession} onRefresh={fetchSessions} onSelect={selectSession} options={options} expanded={expanded} onToggleExpand={() => setExpanded(v => !v)} focusMode={focusMode} onToggleFocus={toggleFocus} paneTheme={paneTheme} sessions={shownActiveWithFav} onNewSession={(cwd) => { if (expanded) setExpanded(false); setLauncherOpen(true); if (cwd) setLauncherCwd(cwd) }} onNewChat={handleNewChat} earlyOutbox={inNewChat(selected.id) ? newChat.outbox : undefined} onEarlySend={inNewChat(selected.id) ? queueEarly : undefined} chatKey={inNewChat(selected.id) ? newChat.ghostId : undefined} onRestartHere={handleRestartHere} fromWall={returnView === 'wall'} favourites={favourites} onToggleFavourite={handleToggleFavourite} />}
         {/* Wall / ambient view overlay — big tiles, interactive, full screen */}
         {sessionViewMode === 'wall' && (() => {
           const wallSendInput = () => {

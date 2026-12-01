@@ -729,29 +729,34 @@ function ContextPct({ pct, onCompact }) {
 }
 
 // Composer for a chat that is still starting: kiro-cli has no prompt yet, so
-// only plain text is offered (no keys, chips, or queue that need a live pane).
-function EarlyComposer({ onSend }) {
-  const [text, setText] = useState('')
+// only text and pastes are offered (no keys, chips, or queue that need a live
+// pane). The text is the panel's own draft, so it is still there when the
+// chat comes up and the full composer takes over.
+function EarlyComposer({ value, onChange, onSend, attachments, onPaste, onRemove }) {
   const ref = useRef(null)
   useEffect(() => { ref.current?.focus() }, [])
+  const ready = attachments.filter(a => !a.uploading)
+  const uploading = attachments.length > ready.length
+  const canSubmit = !uploading && (!!value.trim() || ready.length > 0)
   const submit = (e) => {
     e?.preventDefault()
-    if (!text.trim()) return
-    onSend(text)
-    setText('')
+    if (!canSubmit) return
+    onSend(value, ready)
   }
   return (
     <form className="composer-row" onSubmit={submit}>
-      <textarea ref={ref} className="composer-input" rows={2} value={text}
+      {attachments.length > 0 && <PasteAttachments attachments={attachments} onRemove={onRemove} />}
+      <textarea ref={ref} className="composer-input" rows={2} value={value}
                 placeholder="Starting… type now, it sends as soon as the session is ready"
-                onChange={e => setText(e.target.value)}
+                onChange={e => onChange(e.target.value)}
+                onPaste={onPaste}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) submit(e) }} />
-      <button type="submit" className="dispatch-btn" disabled={!text.trim()}>Send</button>
+      <button type="submit" className="dispatch-btn" disabled={!canSubmit}>Send</button>
     </form>
   )
 }
 
-function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSelect, options, expanded, onToggleExpand, focusMode, onToggleFocus, paneTheme, sessions, onNewSession, onNewChat, onRestartHere, fromWall, favourites, onToggleFavourite , earlyOutbox, onEarlySend}) {
+function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSelect, options, expanded, onToggleExpand, focusMode, onToggleFocus, paneTheme, sessions, onNewSession, onNewChat, onRestartHere, fromWall, favourites, onToggleFavourite , earlyOutbox, onEarlySend, chatKey}) {
   const notify = useToast()
   const askConfirm = useConfirm()
   const sessionsCtx = useSessions()
@@ -785,6 +790,13 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   const [historyIndex, setHistoryIndex] = useState(-1)
   const preDraftRef = useRef('')  // draft saved before first ↑ recall, restored on ↓ to -1
   const draftInitializedRef = useRef(false)  // true once loadHistoryFromPrefs has run
+  // Whose text the composer holds. A chat opened from "+" changes id twice
+  // (ghost, pending:<nonce>, real session) while it stays one conversation;
+  // `chatKey` is the same across those, so what is typed meanwhile stays put.
+  const draftOwnerRef = useRef(chatKey || session?.id)
+  const keepDraftRef = useRef(false)
+  const draftValueRef = useRef(draft)
+  draftValueRef.current = draft
   const [echo, setEcho] = useState('')
   const [prompting, setPrompting] = useState(false)
   // When a prompt was last answered, and the pane loader, so answering can hide
@@ -976,6 +988,17 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   // Transcript is always the default. Raw pane requires an explicit override.
   const isWorking = status === 'thinking' || status === 'running' || status === 'awaiting-approval'
   const canLive = canSend
+  // The starting composer gives way to the full one when the chat comes up.
+  // Keep the caret in it, or Enter after typing early goes nowhere.
+  const hadEarlyRef = useRef(false)
+  if (onEarlySend && !canSend) hadEarlyRef.current = true
+  useEffect(() => {
+    if (!canSend || !hadEarlyRef.current) return
+    hadEarlyRef.current = false
+    const t = draftRef.current
+    if (!t || (document.activeElement && document.activeElement !== document.body)) return
+    t.focus(); t.setSelectionRange(t.value.length, t.value.length)
+  }, [canSend])
   const effectiveView = viewOverride
     ? (viewOverride === 'raw' && !canLive ? 'transcript' : viewOverride)
     : 'transcript'
@@ -1660,8 +1683,13 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
 
   // Reset per-session UI state when switching sessions.
   useEffect(() => {
-    const restored = localStorage.getItem(`draft:${session?.id}`) || ''
-    setDraft(restored); if (draftRef.current) draftRef.current.value = restored
+    const owner = chatKey || session?.id
+    keepDraftRef.current = owner === draftOwnerRef.current
+    draftOwnerRef.current = owner
+    if (!keepDraftRef.current) {
+      const restored = localStorage.getItem(`draft:${session?.id}`) || ''
+      setDraft(restored); if (draftRef.current) draftRef.current.value = restored
+    }
     setRenaming(false); setPane(''); setEcho(''); setPrompting(false)
     // Or the next session's first prompt would be suppressed by this one's answer.
     answeredPromptRef.current = 0
@@ -1972,11 +2000,20 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
       .then(() => { if (onRefresh) setTimeout(onRefresh, 2000) })
   }
 
+  const sendEarly = (text, ready) => {
+    if (!text.trim() && ready.length === 0) return
+    onEarlySend(text, ready)
+    clearAttachments()
+    setDraft(''); if (draftRef.current) draftRef.current.value = ''
+  }
+
   const sendText = (text) => {
     if (!text.trim() && attachments.length === 0) return
     // A chat opened from the "+" tab: until it is up and everything typed
     // early has been delivered, App owns the queue so the order holds.
-    if (onEarlySend) { if (text.trim()) onEarlySend(text); return }
+    // Pastes go along: a large paste is an attachment, not text, and leaving
+    // it out made the send do nothing.
+    if (onEarlySend) { sendEarly(text, attachments.filter(a => !a.uploading)); return }
     if (!canSend) return
     setSending(true)
     // Echo immediately: the pane needs a moment to redraw, and silence right
@@ -2140,15 +2177,25 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   // Load history from backend on session switch (survives WKWebView restarts)
   useEffect(() => {
     draftInitializedRef.current = false
+    let cancelled = false
+    const typedNow = () => (draftRef.current ? draftRef.current.value : draftValueRef.current)
+    const before = typedNow()
+    const keep = keepDraftRef.current
     loadHistoryFromPrefs(session.id).then(fromBackend => {
+      if (cancelled) return
       setHistory(fromBackend || readHistory(session.id))
-      // After seeding localStorage from backend, reload draft too
-      const savedDraft = localStorage.getItem(`draft:${session.id}`) || ''
-      setDraft(savedDraft); if (draftRef.current) draftRef.current.value = savedDraft
+      // After seeding localStorage from backend, reload draft too — unless
+      // this is the same chat under a new id, or something was typed or
+      // pasted while the prefs were loading: that text is newer.
+      if (!keep && typedNow() === before) {
+        const savedDraft = localStorage.getItem(`draft:${session.id}`) || ''
+        setDraft(savedDraft); if (draftRef.current) draftRef.current.value = savedDraft
+      }
       preDraftRef.current = ''
       draftInitializedRef.current = true
     })
     setHistoryIndex(-1)
+    return () => { cancelled = true }
   }, [session.id])
 
   // Shell-style recall. Only when the caret is on the first line, so arrow-up
@@ -3040,10 +3087,15 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
               </div>
             )
           })()}
-          {(earlyOutbox || []).map((text, i) => (
+          {(earlyOutbox || []).map((item, i) => (
             <div key={i} className="chat-row chat-row-user chat-row-pending">
               <div className="chat-bubble-user">
-                <div className="chat-bubble-text">{text}</div>
+                {item.attachments?.length > 0 && (
+                  <div className="chat-bubble-queued">
+                    {item.attachments.map(a => `📎 ${a.lines} lines, ${a.size_display}`).join(' · ')}
+                  </div>
+                )}
+                {item.text.trim() && <div className="chat-bubble-text">{item.text}</div>}
                 <div className="chat-bubble-queued">sends when the session is ready</div>
               </div>
             </div>
@@ -3367,7 +3419,8 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
             </div>
           </>
         ) : onEarlySend ? (
-          <EarlyComposer onSend={onEarlySend} />
+          <EarlyComposer value={draft} onChange={setDraft} onSend={sendEarly}
+                         attachments={attachments} onPaste={onPasteAttachment} onRemove={removeAttachment} />
         ) : (
           <div className="composer-locked">
             {status === 'stalled' ? (

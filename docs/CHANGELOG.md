@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-01
 
+### Text typed into a new "+" tab no longer disappears
+
+**Root cause fixed**: a chat opened from the "+" tab changes id twice (ghost, `pending:<nonce>`, real session). The starting composer kept its text in its own state, so the text was lost when the full composer replaced it. On each id change the panel reset the draft from `localStorage` for the new id, which was empty. App cleared `newChat` as soon as the real session was idle, in the same render that moved the view onto it, so the panel saw the id change without the chat key. A large paste became an attachment, and the early send passed on text only, so pressing Send did nothing. The result was an empty chat with the typed text gone.
+
+**DetailPanel.jsx**: `EarlyComposer` edits the panel's own draft and accepts pastes. A `chatKey` prop keeps the draft across the id changes of one new chat. The async prefs load no longer overwrites text typed while it ran, and a stale load for a previous session is ignored. The caret moves into the full composer when it takes over. **App.jsx**: outbox items are `{text, attachments}` and are sent with their attachments. `newChat` is cleared only once the view is on the real session.
+
 ### Organize sessions no longer hangs on "Archiving…"
 
 **Root cause fixed**: `OrganizePanel.doArchive` waited `i * 150` ms before each kill on top of the sequential chain, so the delay grew with every session: 35 sessions waited about 90 s with no progress shown. The proposal also listed sessions already ended (V1 `done`), and V3 sessions with no process to end failed with "Session not active", so they stayed in the Active list.
