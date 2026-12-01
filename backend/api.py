@@ -6804,19 +6804,12 @@ def _same_start_url(a: str, b: str) -> bool:
     return a.strip().rstrip("/").lower() == b.strip().rstrip("/").lower()
 
 
-def _live_state_profile() -> str:
-    """The subscription entry kiro-cli uses right now, or '' (raises when the DB is busy)."""
-    con = _sqlite3.connect(str(_KIRO_AUTH_DB), timeout=0.5)
-    try:
-        row = con.execute(
-            "SELECT value FROM state WHERE key = 'api.codewhisperer.profile'").fetchone()
-    finally:
-        con.close()
-    return (row[0] if row else "") or ""
+def _relogin_done_marker(name: str) -> Path:
+    """Touched by the Terminal command once `kiro-cli profile` has set a subscription."""
+    return STATE_DIR / f"relogin-{name}.done"
 
 
-def _watch_relogin(name: str, prior_fp: str, start_url: str,
-                   moved: bool = False, prior_state: str = "") -> None:
+def _watch_relogin(name: str, prior_fp: str, start_url: str, moved: bool = False) -> None:
     """Wait for the new login of a profile being logged into again, then adopt it.
 
     `kiro-cli login` runs in a terminal, so its end is only visible as new
@@ -6824,8 +6817,8 @@ def _watch_relogin(name: str, prior_fp: str, start_url: str,
 
     `moved` means the profile's account now lives at another start URL (its
     Identity Center was moved). The saved subscription belongs to the old
-    instance and is refused there, so the one picked with `kiro-cli profile`
-    after the login is saved instead.
+    instance and may be refused there, so the one picked with `kiro-cli
+    profile` after the login is saved instead.
     """
     deadline = time.time() + _RELOGIN_TIMEOUT
     while time.time() < deadline:
@@ -6841,7 +6834,7 @@ def _watch_relogin(name: str, prior_fp: str, start_url: str,
             return
         try:
             if moved:
-                _adopt_moved_login(name, prior_state, deadline)
+                _adopt_moved_login(name, deadline)
             else:
                 _adopt_relogin(name)
         except Exception:
@@ -6850,22 +6843,17 @@ def _watch_relogin(name: str, prior_fp: str, start_url: str,
         return
 
 
-def _adopt_moved_login(name: str, prior_state: str, deadline: float) -> None:
+def _adopt_moved_login(name: str, deadline: float) -> None:
     """Save the live login and its newly picked subscription as the profile.
 
-    Waits for `kiro-cli profile` to set a subscription other than the one in
-    use before the login and the one saved in the profile.
+    Waits for the marker the Terminal command touches after `kiro-cli profile`
+    succeeds. The picked subscription can be the same ARN as before, so a
+    change in the state table cannot tell that the pick is done.
     """
-    try:
-        saved_state = json.loads(_profile_meta_path(name).read_text()).get("state_profile", "")
-    except (OSError, ValueError):
-        saved_state = ""
+    marker = _relogin_done_marker(name)
     while True:
-        try:
-            state = _live_state_profile()
-        except Exception:
-            state = None  # DB busy
-        if state and state not in (prior_state, saved_state):
+        if marker.exists():
+            marker.unlink(missing_ok=True)
             break
         if time.time() >= deadline:
             import logging
@@ -6962,10 +6950,6 @@ def kiro_login(payload: dict):
             prior_fp = _token_fingerprint(_dump_auth_rows())
         except Exception:
             prior_fp = ""
-        try:
-            prior_state = _live_state_profile()
-        except Exception:
-            prior_state = ""
 
     cmd_parts = ["kiro-cli", "login", "--license", license_type]
     if identity_provider:
@@ -6984,14 +6968,16 @@ def kiro_login(payload: dict):
         _save_live_into_snapshot(live_rows)
     command = "kiro-cli logout >/dev/null 2>&1; " + " ".join(shlex.quote(p) for p in cmd_parts)
     if relogin and moved:
-        command += " && kiro-cli profile"
+        marker = _relogin_done_marker(relogin)
+        marker.unlink(missing_ok=True)
+        command += " && kiro-cli profile && touch " + shlex.quote(str(marker))
     # Use configured terminal from settings, fall back to "terminal"
     terminal = _load_settings().get("terminal", "terminal")
     if terminal not in TERMINALS:
         terminal = "terminal"
     result = _launch_in_terminal(terminal, command, str(Path.home()))
     if relogin and not result.get("error"):
-        threading.Thread(target=_watch_relogin, args=(relogin, prior_fp, start_url, moved, prior_state),
+        threading.Thread(target=_watch_relogin, args=(relogin, prior_fp, start_url, moved),
                          daemon=True, name=f"relogin-{relogin}").start()
     return result
 

@@ -107,22 +107,39 @@ def test_moved_start_url_saves_the_newly_picked_subscription(store, monkeypatch)
     monkeypatch.setattr(api, "_current_profile_identity",
                         lambda: {"email": "me@x", "provider": "idc", "profile_arn": "arn:new"})
     monkeypatch.setattr(api, "available_models", lambda force=False: [])
+    monkeypatch.setattr(api, "STATE_DIR", folder)
     set_live(db, tok("fresh", NEW))
     set_state(db, json.dumps({"arn": "arn:new"}))  # picked with `kiro-cli profile`
-    api._watch_relogin("Free", api._token_fingerprint(tok("old")), NEW, True, json.dumps({"arn": "arn:free"}))
+    api._relogin_done_marker("Free").touch()  # ... which then exited successfully
+    api._watch_relogin("Free", api._token_fingerprint(tok("old")), NEW, True)
     saved = [json.loads(line) for line in (folder / "Free.jsonl").read_text().splitlines()]
     assert saved == tok("fresh", NEW)
     meta = json.loads((folder / "Free.meta.json").read_text())
     assert json.loads(meta["state_profile"])["arn"] == "arn:new"
     assert meta["profile_arn"] == "arn:new"
     assert api._selected_profile() == "Free"
+    assert not api._relogin_done_marker("Free").exists()
 
 
-def test_moved_start_url_without_a_picked_subscription_saves_nothing(store):
+def test_moved_start_url_saves_the_same_arn_when_picked_again(store, monkeypatch):
     db, folder = store
+    monkeypatch.setattr(api, "_current_profile_identity",
+                        lambda: {"email": "me@x", "provider": "idc", "profile_arn": "arn:free"})
+    monkeypatch.setattr(api, "available_models", lambda force=False: [])
+    monkeypatch.setattr(api, "STATE_DIR", folder)
     set_live(db, tok("fresh", NEW))
-    set_state(db, json.dumps({"arn": "arn:free"}))  # still the old instance's subscription
-    api._watch_relogin("Free", api._token_fingerprint(tok("old")), NEW, True, json.dumps({"arn": "arn:free"}))
+    set_state(db, json.dumps({"arn": "arn:free"}))
+    api._relogin_done_marker("Free").touch()
+    api._watch_relogin("Free", api._token_fingerprint(tok("old")), NEW, True)
+    saved = [json.loads(line) for line in (folder / "Free.jsonl").read_text().splitlines()]
+    assert saved == tok("fresh", NEW)
+
+
+def test_moved_start_url_without_a_picked_subscription_saves_nothing(store, monkeypatch):
+    db, folder = store
+    monkeypatch.setattr(api, "STATE_DIR", folder)
+    set_live(db, tok("fresh", NEW))  # login done, `kiro-cli profile` cancelled: no marker
+    api._watch_relogin("Free", api._token_fingerprint(tok("old")), NEW, True)
     assert json.loads((folder / "Free.jsonl").read_text())["value"] == tok("dead")[0]["value"]
 
 
@@ -138,9 +155,10 @@ def test_login_endpoint_takes_a_new_start_url(store, monkeypatch):
         def start(self):
             self.run()
     monkeypatch.setattr(api.threading, "Thread", InlineThread)
+    monkeypatch.setattr(api, "STATE_DIR", store[1])
     api.kiro_login({"profile": "Free", "identity_provider": NEW, "region": ""})
     assert f"--identity-provider {NEW}" in launched[0] and "--region eu-central-1" in launched[0]
-    assert launched[0].endswith("&& kiro-cli profile")
+    assert launched[0].endswith(f"&& kiro-cli profile && touch {api._relogin_done_marker('Free')}")
     assert watched[0][2] == NEW and watched[0][3] is True
 
     launched.clear(); watched.clear()
