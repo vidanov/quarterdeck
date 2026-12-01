@@ -404,7 +404,7 @@ export default function App() {
   const confirmPending = useConfirmPending()
   const {
     sessions, error, loaded: sessionsLoaded, refresh: fetchSessions, refreshBurst,
-    killing, markKilling, unmarkKilling,
+    killing, markKilling, unmarkKilling, removeSession, restoreSession,
     notifiedIds, ackedIds, ack: handleAckSession,
     addOptimistic, resolveOptimistic, rejectOptimistic,
     showHidden: showCaptain, toggleShowHidden: toggleShowCaptain,
@@ -1146,14 +1146,13 @@ export default function App() {
     const s = sessions.find(x => x.id === sessionId)
     // Crew sessions can't be killed — dismiss (archive) them instead
     if (s?.control === 'crew') {
-      markKilling(sessionId)
+      removeSession(sessionId)
       if (selected?.id === sessionId) setSelected(null)
       api.dismissSession(sessionId)
         .then(d => {
-          if (d.error) { notify(`Could not dismiss: ${d.error}`, 'error'); unmarkKilling(sessionId) }
-          else fetchSessions()
+          if (d.error) { notify(`Could not dismiss: ${d.error}`, 'error'); restoreSession(sessionId) }
         })
-        .catch(() => unmarkKilling(sessionId))
+        .catch(() => { notify('Could not dismiss: backend unreachable', 'error'); restoreSession(sessionId) })
       return
     }
     // Archived and foreign sessions have no process — delete files directly
@@ -1165,14 +1164,13 @@ export default function App() {
         'Delete',
       )
       if (!ok) return
-      markKilling(sessionId)
+      removeSession(sessionId)
       if (selected?.id === sessionId) selectSession(null)
       api.deleteSession(sessionId)
         .then(d => {
-          if (d.error) { notify(`Could not delete: ${d.error}`, 'error'); unmarkKilling(sessionId) }
-          else fetchSessions()
+          if (d.error) { notify(`Could not delete: ${d.error}`, 'error'); restoreSession(sessionId) }
         })
-        .catch(() => { notify('Could not delete: backend unreachable', 'error'); unmarkKilling(sessionId) })
+        .catch(() => { notify('Could not delete: backend unreachable', 'error'); restoreSession(sessionId) })
       return
     }
     const label = s ? (s.name || s.id) : sessionId
@@ -1514,19 +1512,42 @@ export default function App() {
       })
       .catch(() => { notify('Delete failed', 'error'); return null })
 
+  // Rows go at once; the ones the server refused come back where they were.
+  const removeArchiveRows = (ids) => {
+    let removed = []
+    setArchiveResults(prev => {
+      removed = prev.map((s, i) => [i, s]).filter(([, s]) => ids.has(s.id))
+      return prev.filter(s => !ids.has(s.id))
+    })
+    ids.forEach(id => removeSession(id))
+    return (keep) => {
+      const back = removed.filter(([, s]) => keep.has(s.id))
+      if (!back.length) return
+      keep.forEach(id => restoreSession(id))
+      setArchiveResults(prev => {
+        const next = [...prev]
+        for (const [i, s] of back) next.splice(Math.min(i, next.length), 0, s)
+        return next
+      })
+    }
+  }
+
   const handleDeleteArchive = (sessionId) => {
+    const undo = removeArchiveRows(new Set([sessionId]))
     deleteOneSession(sessionId).then(gone => {
-      if (gone) setArchiveResults(prev => prev.filter(s => s.id !== gone))
+      if (!gone) undo(new Set([sessionId]))
     })
   }
 
   const handleBatchDelete = async () => {
     if (archiveSelected.size === 0) return
     if (!(await askConfirm('Delete selected sessions?', `${archiveSelected.size} sessions will be deleted.`, 'Delete'))) return
-    Promise.all([...archiveSelected].map(deleteOneSession))
+    const ids = [...archiveSelected]
+    const undo = removeArchiveRows(new Set(ids))
+    Promise.all(ids.map(deleteOneSession))
       .then(results => {
         const gone = new Set(results.filter(Boolean))
-        if (gone.size) setArchiveResults(prev => prev.filter(s => !gone.has(s.id)))
+        undo(new Set(ids.filter(id => !gone.has(id))))
         // Anything the server refused stays selected, so a retry after ending
         // the session does not need the selection rebuilt by hand.
         setArchiveSelected(prev => new Set([...prev].filter(id => !gone.has(id))))
@@ -1741,6 +1762,9 @@ export default function App() {
 
   return (
     <div className="app">
+      {/* In Settings the page is long; the header and view tabs stay pinned
+          so leaving Settings never needs a scroll back up. */}
+      <div className={`app-top ${view === 'settings' ? 'app-top-sticky' : ''}`}>
       <header className="header">
         <h1><img src="/app/icon-32.png" alt="" className="header-logo" /><span className="header-wordmark">Quarterdeck</span></h1>
         <div className="header-stats">
@@ -1795,6 +1819,7 @@ export default function App() {
         <button className={`view-tab ${view === 'stacks' ? 'active' : ''}`} onClick={() => changeView('stacks')}>
           Stacks
         </button>
+      </div>
       </div>
 
       {error && <div className="error-banner">{error}</div>}

@@ -34,6 +34,10 @@ export function SessionsProvider({ children }) {
   // sitting there through a clean quit, which read as closing being broken.
   const [killing, setKilling] = useState(new Set())
   const killingSince = useRef(new Map())  // id -> when it was asked to end
+  // Sessions deleted or dismissed from the UI: id -> when. Filtered out of
+  // every poll until the server stops listing them, so a delete takes the row
+  // away at once instead of after the backend's next scan.
+  const removedSince = useRef(new Map())
   // Show hidden sessions (captain/bosun) — off by default
   const [showHidden, setShowHidden] = useState(false)
   const showHiddenRef = useRef(false)
@@ -52,7 +56,12 @@ export function SessionsProvider({ children }) {
   // themselves — taking a snapshot — does not have to fetch them again.
   const refresh = useCallback(() => api.listSessions(showHiddenRef.current)
     .then(data => {
-      const newSessions = data.sessions || []
+      const now0 = Date.now()
+      const listedIds = new Set((data.sessions || []).map(s => s.id))
+      for (const [id, at] of removedSince.current) {
+        if (!listedIds.has(id) || now0 - at > KILL_HIDE_MS) removedSince.current.delete(id)
+      }
+      const newSessions = (data.sessions || []).filter(s => !removedSince.current.has(s.id))
       setSessions(prev => {
         // Preserve ghost names: if a real session has "Untitled" as its name
         // but there is a ghost (optimistic or resolving) with the same cwd
@@ -80,14 +89,22 @@ export function SessionsProvider({ children }) {
         // Drop ghosts that have been superseded by a real session with a title,
         // or that have aged past 90 s.
         const realIds = new Set(newSessions.map(s => s.id))
+        const spawnOf = (g) => newSessions.find(s =>
+          (g._spawnNonce && s.spawn_nonce === g._spawnNonce) || (g._spawnId && s.id === g._spawnId))
+        const listed = (g) => !!spawnOf(g)
         const activeGhosts = ghosts.filter(g => {
           if (realIds.has(g.id)) return false          // nonce never becomes a real id
           const age = Date.now() - new Date(g.updated_at).getTime()
           if (age > 90000) return false
-          // Keep resolving ghosts until the real session has a proper title
+          // Keep a resolving ghost until its own spawn is listed with a proper
+          // title. Matching any titled session in the same folder dropped it
+          // on the first poll (older sessions there have titles), before the
+          // spawn was listed, so the new card vanished and came back.
           if (g._resolving) {
-            const real = newSessions.find(s => s.cwd === g.cwd && s.title && s.title !== 'Untitled')
-            if (real) return false
+            const real = g._spawnNonce || g._spawnId
+              ? spawnOf(g)
+              : newSessions.find(s => s.cwd === g.cwd)
+            if (real && real.title && real.title !== 'Untitled') return false
           }
           return true
         })
@@ -97,8 +114,6 @@ export function SessionsProvider({ children }) {
         // the list is served from a cache refreshed every few seconds, so the
         // first polls after dispatch often predate the `pending:` entry, and
         // dropping the ghost then made the card vanish and come back.
-        const listed = (g) => newSessions.some(s =>
-          s.spawn_nonce === g._spawnNonce || (g._spawnId && s.id === g._spawnId))
         const visibleGhosts = activeGhosts.filter(g => g._optimistic ||
           (g._spawnNonce && !listed(g) &&
             Date.now() - new Date(g.updated_at).getTime() < GHOST_WAIT_MS))
@@ -212,6 +227,16 @@ export function SessionsProvider({ children }) {
     killingSince.current.set(id, Date.now())
     setKilling(prev => new Set([...prev, id]))
   }, [])
+  // Optimistic delete/dismiss: the row goes now; restoreSession undoes it when
+  // the server refuses.
+  const removeSession = useCallback((id) => {
+    removedSince.current.set(id, Date.now())
+    setSessions(prev => prev.filter(s => s.id !== id))
+  }, [])
+  const restoreSession = useCallback((id) => {
+    removedSince.current.delete(id)
+    refresh()
+  }, [refresh])
   const unmarkKilling = useCallback((id) => setKilling(prev => {
     killingSince.current.delete(id)
     const next = new Set(prev)
@@ -266,7 +291,7 @@ export function SessionsProvider({ children }) {
 
   const value = {
     sessions, error, loaded, refresh, refreshBurst,
-    killing, markKilling, unmarkKilling,
+    killing, markKilling, unmarkKilling, removeSession, restoreSession,
     notifiedIds, ackedIds, ack,
     addOptimistic, resolveOptimistic, rejectOptimistic,
     showHidden, toggleShowHidden,

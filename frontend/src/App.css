@@ -253,6 +253,16 @@ body {
 }
 .dispatch-btn:hover { background: var(--gray-bg); }
 
+.app-top-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: var(--bg);
+  margin: -24px -24px 16px;
+  padding: 24px 24px 0;
+}
+.app-top-sticky .view-tabs { margin-bottom: 0; }
+
 /* View Tabs */
 .view-tabs {
   display: flex;
@@ -4179,6 +4189,7 @@ body.resizing .detail-resize::after { background: var(--accent); }
 }
 
 @media (max-width: 700px) {
+  .app-top-sticky { margin: -10px -10px 12px; padding: 10px 10px 0; }
   .app {
     padding: 10px 10px 24px;
     max-width: 100vw;
@@ -5618,6 +5629,17 @@ body.resizing .detail-resize::after { background: var(--accent); }
   opacity: 0.5;
 }
 .detail-delete-btn:hover { color: var(--red, #dc2626); opacity: 1; }
+.detail-auto-approve {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border: 1px solid;
+  border-radius: 5px;
+  background: none;
+  cursor: pointer;
+}
+.detail-auto-approve + .detail-delete-btn { margin-left: 12px; }
 
 /* Settings gear button in header */
 .gear-btn {

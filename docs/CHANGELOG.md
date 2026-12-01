@@ -6,6 +6,16 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-01
 
+### Delete, end and new-chat no longer flicker or come back
+
+**Root cause fixed**: `kill_session`, `dismiss_session` and `delete_session` never called `_invalidate_sessions_cache()`, so `/api/sessions` served the removed session for up to 5 s and the next poll put the card back. The UI cleared its `killing` hide flag as soon as a poll showed the session archived, and the stale cache then listed it again. Ending an ACP-observed V3 session fell through to the V1 lock lookup and failed with "Session not active", so archiving it looked broken. Deleting a V3 session removed its folder under a live kiro-cli.
+
+**backend/api.py**: kill, dismiss and delete invalidate the sessions cache (the clean `/quit` also does when its background thread finishes). An ACP-observed V3 session ends by detaching the observer. V3 delete detaches and kills a managed tmux session before removing the folder.
+
+**frontend/src/state/SessionsContext.jsx**: `removeSession` / `restoreSession` remove a row at once and keep it filtered from polls until the server stops listing it (60 s cap); a refusal restores it. A resolving new-chat ghost is dropped only when its own spawn is listed with a title. It used to drop when any session in the same folder had a title, which is almost always, so the new card vanished and came back.
+
+**frontend/src/App.jsx**, **DetailPanel.jsx**: delete and dismiss are optimistic, also in the Collections archive list. The detail panel offers Delete for running sessions too (it stops them first). The ⚡ Auto toggle is in the detail footer for every managed session, so auto-approve is visible when no prompt is open. Settings pins the header and view tabs. Tests in `tests/test_session_remove_cache.py`.
+
 ### A saved profile can be logged in again at a new start URL
 
 **Root cause fixed**: a saved profile's start URL came only from its token snapshot. Logging in again to an expired profile launched `kiro-cli login` with that URL at once, and the Login form, though editable, saved nothing back into the profile. When an Identity Center moved (stormde → stormmobility), the profile kept the old URL, and the saved subscription ARN belonged to the old instance, so sessions failed with "not authorized".

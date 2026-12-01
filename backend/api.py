@@ -6033,21 +6033,37 @@ def kill_session(session_id: str, force: bool = False):
     killing the tmux session. Foreign sessions are signalled by pid.
     """
     # Detach any ACP observer side-channel regardless of session type.
+    was_observed = acp_observer.is_attached(session_id)
     acp_observer.detach(session_id)
+    # Every path below changes what /api/sessions lists. Its cache otherwise
+    # keeps serving the session for seconds, and the next poll put the card
+    # back after the UI had removed it.
+    _invalidate_sessions_cache()
 
     if tmux.is_managed(session_id):
         if force:
             result = tmux.kill(session_id, graceful=False)
+            _invalidate_sessions_cache()
             if not result.get("ok"):
                 return {"error": result.get("error", "kill failed")}
             return {"ok": True, "mode": result.get("mode", "kill")}
         # A clean /quit can take several seconds to land. Doing it inline made
         # the UI hang on every close, so it runs in the background and the
         # caller returns at once; /api/sessions reflects the result when done.
-        threading.Thread(
-            target=tmux.kill, args=(session_id,), kwargs={"graceful": True}, daemon=True
-        ).start()
+        def _quit_then_refresh():
+            try:
+                tmux.kill(session_id, graceful=True)
+            finally:
+                _invalidate_sessions_cache()
+        threading.Thread(target=_quit_then_refresh, daemon=True).start()
         return {"ok": True, "mode": "quitting", "pending": True}
+
+    # A V3 session Quarterdeck only observes over ACP has no process of its own
+    # to end: detaching the observer is what ends it, and the list then shows
+    # it as archived. It used to fall through to the V1 lock lookup and fail
+    # with "Session not active", so ending (archiving) it looked broken.
+    if v3mod.is_v3_session(session_id) and was_observed:
+        return {"ok": True, "mode": "detach"}
 
     lock_data = read_lock(session_id)
     if lock_data is None:
@@ -6063,6 +6079,7 @@ def kill_session(session_id: str, force: bool = False):
         return {"error": str(e)}
     # Clear any stale record left by a pane that died unnoticed.
     tmux.kill(session_id)
+    _invalidate_sessions_cache()
     return {"ok": True, "mode": "signal", "pid": pid}
 
 
@@ -6210,6 +6227,7 @@ def dismiss_session(session_id: str):
         return {"error": str(e)}
     # Record duration data for dismissed crew sessions — additive, never raises.
     threading.Thread(target=duration.write_record, args=(session_id,), daemon=True).start()
+    _invalidate_sessions_cache()
     return {"ok": True}
 
 
@@ -6316,15 +6334,23 @@ def delete_session(session_id: str, payload: dict = None):
     if payload is None:
         payload = {}
 
-    # V3 session: delete the directory
+    # V3 session: end it, then delete the directory. Removing the directory
+    # under a live kiro-cli left the process writing to it, so the session
+    # stayed listed and the delete seemed to do nothing.
     if v3mod.is_v3_session(session_id):
+        acp_observer.detach(session_id)
+        if tmux.is_managed(session_id):
+            tmux.kill(session_id, graceful=False)
         d = v3mod.session_dir(session_id)
         if not d or not d.exists():
+            _invalidate_sessions_cache()
             return {"ok": True, "deleted": []}
         import shutil as _shutil
-        _shutil.rmtree(str(d))
+        _shutil.rmtree(str(d), ignore_errors=True)
         _remove_favourites({session_id})
+        tmux.clear_gate(session_id)
         _invalidate_projects_cache()
+        _invalidate_sessions_cache()
         return {"ok": True, "deleted": [str(d)]}
 
     if _session_is_active(session_id):
@@ -6362,6 +6388,7 @@ def delete_session(session_id: str, payload: dict = None):
     _remove_favourites({session_id})
     tmux.clear_gate(session_id)
     _invalidate_projects_cache()
+    _invalidate_sessions_cache()
     return {"ok": True, "deleted": deleted}
 
 

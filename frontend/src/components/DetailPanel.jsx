@@ -121,6 +121,7 @@ class TranscriptErrorBoundary extends React.Component {
 }
 import { useToast } from '../state/ToastContext'
 import { useConfirm } from '../state/ConfirmContext'
+import { useSessions } from '../state/SessionsContext'
 import Markdown from './Markdown'
 import {
   STATUS_CONFIG, showPath, PANEL_MIN, PANEL_DEFAULT, CELL_SAMPLE,
@@ -753,6 +754,7 @@ function EarlyComposer({ onSend }) {
 function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSelect, options, expanded, onToggleExpand, focusMode, onToggleFocus, paneTheme, sessions, onNewSession, onNewChat, onRestartHere, fromWall, favourites, onToggleFavourite , earlyOutbox, onEarlySend}) {
   const notify = useToast()
   const askConfirm = useConfirm()
+  const sessionsCtx = useSessions()
   // xterm.js requires canvas — doesn't work in mobile browsers
   const isMobileBrowser = window.innerWidth <= 768 || navigator.maxTouchPoints > 1
   const [detail, setDetail] = useState(null)
@@ -3473,25 +3475,39 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
             )}
           </span>
         )}
-        {(status === 'done' || control === 'archived' || status === 'idle' || status === 'error') && (
+        {/* Auto-approve used to be reachable only from inside an open
+            permission prompt, so whether it was on could not be seen. It
+            works wherever the pane is polled: managed sessions. */}
+        {control === 'managed' && !session._optimistic && (
+          <button
+            className={`prompt-auto-approve detail-auto-approve ${autoApprove ? 'active' : ''}`}
+            onClick={toggleAutoApprove}
+            title={autoApprove ? 'Auto-approve is on: tool calls are trusted without asking. Click to turn off.' : 'Turn on auto-approve: trust tool calls in this session without asking'}
+          >
+            {autoApprove ? '⚡ Auto on' : '⚡ Auto off'}
+          </button>
+        )}
+        {!session._optimistic && !session._resolving && control !== 'crew' && !String(session.id).startsWith('pending:') && (
           <button className="detail-delete-btn" aria-label="Delete session" onClick={async () => {
             const title = detail?.title || session.title || 'this session'
-            const isRunning = status === 'idle' && control !== 'archived'
+            const isRunning = control !== 'archived' && status !== 'done'
             const ok = await askConfirm(
               `Delete "${title}"?`,
               isRunning
-                ? 'This session is idle but may still have a running process. It will be removed anyway.'
+                ? 'This session is still running. It will be stopped, and its conversation and files permanently removed.'
                 : 'The conversation history and all session files will be permanently removed.',
               'Delete'
             )
             if (!ok) return
+            // Optimistic: the row and the panel go now, and come back only if
+            // the server refuses.
+            sessionsCtx?.removeSession(session.id)
+            onClose()
             api.deleteSession(session.id)
               .then(d => {
-                if (d && d.error) { notify(d.error, 'error'); return }
-                onClose()
-                if (onRefresh) onRefresh()
+                if (d && d.error) { notify(d.error, 'error'); sessionsCtx?.restoreSession(session.id) }
               })
-              .catch(() => notify('Could not delete session', 'error'))
+              .catch(() => { notify('Could not delete session', 'error'); sessionsCtx?.restoreSession(session.id) })
           }}>
             Delete session
           </button>
