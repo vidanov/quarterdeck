@@ -91,3 +91,65 @@ def test_login_endpoint_uses_the_profile_account(store, monkeypatch):
     assert f"--identity-provider {SU}" in launched[0] and "--region eu-central-1" in launched[0]
     assert "--license pro" in launched[0]
     assert watched and watched[0][0] == "Free"
+
+
+NEW = "https://new.awsapps.com/start"
+
+
+def set_state(db, value):
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT OR REPLACE INTO state VALUES ('api.codewhisperer.profile', ?)", (value,))
+
+
+def test_moved_start_url_saves_the_newly_picked_subscription(store, monkeypatch):
+    db, folder = store
+    monkeypatch.setattr(api, "_current_profile_identity",
+                        lambda: {"email": "me@x", "provider": "idc", "profile_arn": "arn:new"})
+    monkeypatch.setattr(api, "available_models", lambda force=False: [])
+    set_live(db, tok("fresh", NEW))
+    set_state(db, json.dumps({"arn": "arn:new"}))  # picked with `kiro-cli profile`
+    api._watch_relogin("Free", api._token_fingerprint(tok("old")), NEW, True, json.dumps({"arn": "arn:free"}))
+    saved = [json.loads(line) for line in (folder / "Free.jsonl").read_text().splitlines()]
+    assert saved == tok("fresh", NEW)
+    meta = json.loads((folder / "Free.meta.json").read_text())
+    assert json.loads(meta["state_profile"])["arn"] == "arn:new"
+    assert meta["profile_arn"] == "arn:new"
+    assert api._selected_profile() == "Free"
+
+
+def test_moved_start_url_without_a_picked_subscription_saves_nothing(store):
+    db, folder = store
+    set_live(db, tok("fresh", NEW))
+    set_state(db, json.dumps({"arn": "arn:free"}))  # still the old instance's subscription
+    api._watch_relogin("Free", api._token_fingerprint(tok("old")), NEW, True, json.dumps({"arn": "arn:free"}))
+    assert json.loads((folder / "Free.jsonl").read_text())["value"] == tok("dead")[0]["value"]
+
+
+def test_login_endpoint_takes_a_new_start_url(store, monkeypatch):
+    launched, watched = [], []
+    monkeypatch.setattr(api, "_launch_in_terminal", lambda t, cmd, cwd: launched.append(cmd) or {"ok": True})
+    monkeypatch.setattr(api, "_watch_relogin", lambda *a: watched.append(a))
+
+    class InlineThread:
+        def __init__(self, target, args, **kw):
+            self.run = lambda: target(*args)
+
+        def start(self):
+            self.run()
+    monkeypatch.setattr(api.threading, "Thread", InlineThread)
+    api.kiro_login({"profile": "Free", "identity_provider": NEW, "region": ""})
+    assert f"--identity-provider {NEW}" in launched[0] and "--region eu-central-1" in launched[0]
+    assert launched[0].endswith("&& kiro-cli profile")
+    assert watched[0][2] == NEW and watched[0][3] is True
+
+    launched.clear(); watched.clear()
+    api.kiro_login({"profile": "Free", "identity_provider": SU + "/", "region": "eu-central-1"})
+    assert "kiro-cli profile" not in launched[0]
+    assert watched[0][3] is False
+
+
+def test_same_start_url():
+    assert api._same_start_url(SU, SU + "/")
+    assert api._same_start_url("", "https://view.awsapps.com/start")
+    assert not api._same_start_url(SU, NEW)
+    assert not api._same_start_url("", SU)

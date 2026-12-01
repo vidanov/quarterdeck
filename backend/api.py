@@ -6793,11 +6793,39 @@ def restart_visible_sessions(payload: dict):
 _RELOGIN_TIMEOUT = 900.0
 
 
-def _watch_relogin(name: str, prior_fp: str, start_url: str) -> None:
+def _is_builder_id_url(url: str) -> bool:
+    """AWS Builder ID logins have no start URL of their own in the login form."""
+    return not url or url.startswith("https://view.awsapps.com")
+
+
+def _same_start_url(a: str, b: str) -> bool:
+    if _is_builder_id_url(a) or _is_builder_id_url(b):
+        return _is_builder_id_url(a) and _is_builder_id_url(b)
+    return a.strip().rstrip("/").lower() == b.strip().rstrip("/").lower()
+
+
+def _live_state_profile() -> str:
+    """The subscription entry kiro-cli uses right now, or '' (raises when the DB is busy)."""
+    con = _sqlite3.connect(str(_KIRO_AUTH_DB), timeout=0.5)
+    try:
+        row = con.execute(
+            "SELECT value FROM state WHERE key = 'api.codewhisperer.profile'").fetchone()
+    finally:
+        con.close()
+    return (row[0] if row else "") or ""
+
+
+def _watch_relogin(name: str, prior_fp: str, start_url: str,
+                   moved: bool = False, prior_state: str = "") -> None:
     """Wait for the new login of a profile being logged into again, then adopt it.
 
     `kiro-cli login` runs in a terminal, so its end is only visible as new
     tokens in the auth DB. A login to some other account is left alone.
+
+    `moved` means the profile's account now lives at another start URL (its
+    Identity Center was moved). The saved subscription belongs to the old
+    instance and is refused there, so the one picked with `kiro-cli profile`
+    after the login is saved instead.
     """
     deadline = time.time() + _RELOGIN_TIMEOUT
     while time.time() < deadline:
@@ -6809,14 +6837,52 @@ def _watch_relogin(name: str, prior_fp: str, start_url: str) -> None:
         fp = _token_fingerprint(live)
         if not fp or fp == prior_fp:
             continue
-        if _token_start_url(live) != start_url:
+        if not _same_start_url(_token_start_url(live), start_url):
             return
         try:
-            _adopt_relogin(name)
+            if moved:
+                _adopt_moved_login(name, prior_state, deadline)
+            else:
+                _adopt_relogin(name)
         except Exception:
             import logging
             logging.getLogger(__name__).warning("re-login: could not save the new login into %r", name)
         return
+
+
+def _adopt_moved_login(name: str, prior_state: str, deadline: float) -> None:
+    """Save the live login and its newly picked subscription as the profile.
+
+    Waits for `kiro-cli profile` to set a subscription other than the one in
+    use before the login and the one saved in the profile.
+    """
+    try:
+        saved_state = json.loads(_profile_meta_path(name).read_text()).get("state_profile", "")
+    except (OSError, ValueError):
+        saved_state = ""
+    while True:
+        try:
+            state = _live_state_profile()
+        except Exception:
+            state = None  # DB busy
+        if state and state not in (prior_state, saved_state):
+            break
+        if time.time() >= deadline:
+            import logging
+            logging.getLogger(__name__).warning(
+                "re-login: no subscription was picked for %r; save it in Settings", name)
+            return
+        time.sleep(3)
+    with _profile_switch_lock:
+        result = save_profile({"name": name})
+    if result.get("error"):
+        raise RuntimeError(result["error"])
+    global _active_profile_cache, _last_profile_switch_at
+    _active_profile_cache = (time.time(), name)
+    _last_profile_switch_at = time.time()
+    _invalidate_sessions_cache()
+    from . import acp_worker
+    acp_worker.restart()
 
 
 def _adopt_relogin(name: str) -> None:
@@ -6856,7 +6922,11 @@ def kiro_login(payload: dict):
 
     With `profile`, logs in again to that saved profile's account and, once the
     login lands, saves it back into the profile with its subscription — the
-    fix for a profile whose saved login expired.
+    fix for a profile whose saved login expired. `identity_provider` and
+    `region` sent with `profile` replace the saved ones, for an account whose
+    Identity Center moved to a new start URL; the login then asks for the
+    subscription with `kiro-cli profile`, because the saved one belongs to
+    the old instance.
     """
     # A new login is a deliberate change of account: stop re-applying the old
     # choice, or the next spawn would undo a login not yet saved as a profile.
@@ -6877,17 +6947,25 @@ def kiro_login(payload: dict):
         except (OSError, ValueError):
             return {"error": f"Profile '{relogin}' is incomplete. Log in, then save it under that name."}
         saved_login = _token_login(saved_rows)
-        start_url = saved_login.get("start_url", "")
-        if start_url and not start_url.startswith("https://view.awsapps.com"):
+        saved_url = saved_login.get("start_url", "")
+        start_url = (payload.get("identity_provider") or "").strip() \
+            if "identity_provider" in payload else saved_url
+        moved = not _same_start_url(start_url, saved_url)
+        if not _is_builder_id_url(start_url):
             license_type = "pro"
             identity_provider = start_url
-            region = saved_login.get("region", "") or region
+            region = (payload.get("region") or "").strip() if "region" in payload else ""
+            region = region or saved_login.get("region", "") or "eu-central-1"
         else:
             license_type, identity_provider, region = "free", "", ""
         try:
             prior_fp = _token_fingerprint(_dump_auth_rows())
         except Exception:
             prior_fp = ""
+        try:
+            prior_state = _live_state_profile()
+        except Exception:
+            prior_state = ""
 
     cmd_parts = ["kiro-cli", "login", "--license", license_type]
     if identity_provider:
@@ -6896,13 +6974,15 @@ def kiro_login(payload: dict):
         cmd_parts += ["--region", region]
 
     command = " ".join(shlex.quote(p) for p in cmd_parts)
+    if relogin and moved:
+        command += " && kiro-cli profile"
     # Use configured terminal from settings, fall back to "terminal"
     terminal = _load_settings().get("terminal", "terminal")
     if terminal not in TERMINALS:
         terminal = "terminal"
     result = _launch_in_terminal(terminal, command, str(Path.home()))
     if relogin and not result.get("error"):
-        threading.Thread(target=_watch_relogin, args=(relogin, prior_fp, start_url),
+        threading.Thread(target=_watch_relogin, args=(relogin, prior_fp, start_url, moved, prior_state),
                          daemon=True, name=f"relogin-{relogin}").start()
     return result
 

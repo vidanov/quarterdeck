@@ -61,6 +61,8 @@ function ProfilePill({ visibleSessionIds, onProfileSwitch, onCurrentProfile }) {
   const [loginOpen, setLoginOpen] = useState(false)
   const [loginUrl, setLoginUrl] = useState('')
   const [loginRegion, setLoginRegion] = useState('')
+  // The saved profile the login form logs in to again ('' = a new login).
+  const [loginTarget, setLoginTarget] = useState('')
   const ref = useRef(null)
 
   useEffect(() => {
@@ -98,15 +100,16 @@ function ProfilePill({ visibleSessionIds, onProfileSwitch, onCurrentProfile }) {
     else notify(d.unchanged ? `"${name}" is already active` : `"${name}" is active. Restart existing sessions to apply it there.`, 'info')
   }
 
-  // An expired profile is fixed by logging in to it again. Quarterdeck then
-  // saves the new login back into the profile, so there is nothing else to do.
-  const relogin = async (name) => {
-    setBusy('login')
-    const d = await profilesApi.kiroLogin({ profile: name }).catch(() => ({ error: 'Network error' }))
-    setBusy('')
-    if (d.error) { notify(d.error, 'error'); return }
-    notify(`The login in "${name}" expired. Sign in in the Terminal window that opened; "${name}" is saved and selected automatically when you finish.`, 'info')
-    setOpen(false)
+  // An expired profile is fixed by logging in to it again. The form opens with
+  // the profile's start URL so a moved Identity Center can be given its new
+  // one; Quarterdeck then saves the new login back into the profile.
+  const relogin = (name) => {
+    const p = profiles.find(x => x.name === name)
+    setLoginUrl(p?.start_url || '')
+    setLoginRegion(p?.region || '')
+    setLoginTarget(name)
+    setLoginOpen(true)
+    notify(`The login in "${name}" expired. Check the start URL and open the login.`, 'info')
   }
 
   const handleLogout = async () => {
@@ -124,18 +127,30 @@ function ProfilePill({ visibleSessionIds, onProfileSwitch, onCurrentProfile }) {
   const openLogin = () => {
     if (!loginOpen) {
       const p = profiles.find(x => x.name === current?.active_profile)
-      if (p) { setLoginUrl(p.start_url || ''); setLoginRegion(p.region || '') }
+      setLoginUrl(p?.start_url || ''); setLoginRegion(p?.region || '')
+      setLoginTarget(p?.name || '')
     }
     setLoginOpen(v => !v)
   }
 
+  const targetProfile = profiles.find(x => x.name === loginTarget)
+  const normUrl = (u) => (u || '').trim().replace(/\/+$/, '').toLowerCase()
+  const urlMoved = !!targetProfile && normUrl(loginUrl) !== normUrl(targetProfile.start_url)
+
   const handleLogin = async () => {
     setBusy('login')
-    const opts = loginUrl ? { license: 'pro', identity_provider: loginUrl, region: loginRegion || 'eu-central-1' } : { license: 'free' }
+    const url = loginUrl.trim()
+    const opts = targetProfile
+      ? { profile: targetProfile.name, identity_provider: url, region: loginRegion.trim() }
+      : url ? { license: 'pro', identity_provider: url, region: loginRegion.trim() || 'eu-central-1' } : { license: 'free' }
     const d = await profilesApi.kiroLogin(opts).catch(() => ({ error: 'Network error' }))
     setBusy('')
     if (d.error) { notify(d.error, 'error'); return }
-    notify('Login window opened in Terminal', 'info')
+    notify(targetProfile
+      ? (urlMoved
+          ? `Sign in in Terminal, then pick the subscription. "${targetProfile.name}" is saved with the new start URL and selected when you finish.`
+          : `Sign in in Terminal. "${targetProfile.name}" is saved and selected automatically when you finish.`)
+      : 'Login window opened in Terminal', 'info')
     setLoginOpen(false)
     setOpen(false)
   }
@@ -222,6 +237,14 @@ function ProfilePill({ visibleSessionIds, onProfileSwitch, onCurrentProfile }) {
                      value={loginUrl} onChange={e => setLoginUrl(e.target.value)} />
               <input className="profile-login-input" placeholder="Region (e.g. eu-central-1)"
                      value={loginRegion} onChange={e => setLoginRegion(e.target.value)} />
+              {targetProfile ? (
+                <div className="profile-login-target">
+                  Saves into "{targetProfile.name}"
+                  {urlMoved && <> with this start URL; you pick its subscription after signing in</>}
+                  {' · '}
+                  <button className="profile-login-link" onClick={() => setLoginTarget('')}>new login instead</button>
+                </div>
+              ) : null}
               <button className="dispatch-btn" disabled={!!busy || !!switching} onClick={handleLogin}>
                 {busy === 'login' ? '⟳ Opening…' : 'Open login in Terminal'}
               </button>

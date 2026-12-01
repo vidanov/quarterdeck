@@ -4,6 +4,18 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-01
+
+### A saved profile can be logged in again at a new start URL
+
+**Root cause fixed**: a saved profile's start URL came only from its token snapshot. Logging in again to an expired profile launched `kiro-cli login` with that URL at once, and the Login form, though editable, saved nothing back into the profile. When an Identity Center moved (stormde → stormmobility), the profile kept the old URL, and the saved subscription ARN belonged to the old instance, so sessions failed with "not authorized".
+
+**backend/api.py**: `/api/kiro/login` with `profile` takes `identity_provider` and `region` overrides. A changed URL runs `kiro-cli login … && kiro-cli profile`; `_adopt_moved_login` waits for a subscription other than the old ones, then saves the live login as the profile (`save_profile`). An unchanged URL keeps the old path (saved subscription re-applied). URLs compare without trailing slash and case; Builder ID matches Builder ID.
+
+**frontend/src/App.jsx**: clicking an expired profile, or Login… with a profile active, opens the form prefilled with that profile's URL and region and says it saves into that profile; "new login instead" detaches it. Tests in `tests/test_profile_relogin.py`.
+
+---
+
 ## 2026-09-30
 
 ### Active profile no longer lost after token refresh

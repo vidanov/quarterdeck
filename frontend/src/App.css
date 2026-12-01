@@ -6658,6 +6658,11 @@ body.resizing .detail-resize::after { background: var(--accent); }
   font-size: 11px;
 }
 .profile-login-input::placeholder { color: var(--text-dim); }
+.profile-login-target { font-size: 11px; color: var(--text-dim); line-height: 1.4; }
+.profile-login-link {
+  background: none; border: none; padding: 0;
+  color: var(--accent, #3b82f6); font-size: 11px; cursor: pointer; text-decoration: underline;
+}
 
 /* --- Card profile badge --- */
 .card-profile {
