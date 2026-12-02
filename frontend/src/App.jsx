@@ -44,7 +44,7 @@ import { partitionByAttention, dockBadgeCount } from './state/attention'
 import SettingsPanel from './components/SettingsPanel'
 import DetailPanel from './components/DetailPanel'
 import CollectionsPanel from './components/CollectionsPanel'
-import { CardReply, SessionCard, AttentionBar, ListView } from './components/SessionGrid'
+import { CardReply, SessionCard, AttentionBar, sortRows, useRowKeys } from './components/SessionGrid'
 import StacksView from './components/StacksView'
 import { QuickCreate, CommandBar, PaletteBar, NewSessionLauncher, OrganizePanel } from './components/Launcher'
 import Markdown from './components/Markdown'
@@ -527,7 +527,9 @@ export default function App() {
     // so the backend hydration can set the correct value before we render.
     const v = localStorage.getItem(deviceKey) || localStorage.getItem('session-view-mode')
     if (!v) return null  // defer to backend hydration
-    return ['cards', 'list', 'wall'].includes(v) ? v : null
+    // Card and list views were merged into one; an old "list" choice opens it.
+    if (v === 'list') return 'cards'
+    return ['cards', 'wall'].includes(v) ? v : null
   })
   const [cwdSuggestion, setCwdSuggestion] = useState(null)
   const { pendingApprovals, heldBySession, respondApproval, dismissAll } = useApprovals()
@@ -592,6 +594,7 @@ export default function App() {
     else localStorage.removeItem('folder-filter')
   }
   const changeSessionViewMode = (v) => {
+    if (v === 'list') v = 'cards'
     // Remember the last non-wall mode so wall exit restores it
     if (v !== 'wall') localStorage.setItem('session-view-mode-flat', v)
     setSessionViewMode(v)
@@ -614,8 +617,7 @@ export default function App() {
   }
   const toggleWall = () => {
     if (sessionViewMode === 'wall') {
-      const flat = localStorage.getItem('session-view-mode-flat') || 'cards'
-      changeSessionViewMode(flat)
+      changeSessionViewMode('cards')
     } else {
       changeSessionViewMode('wall')
     }
@@ -623,10 +625,8 @@ export default function App() {
   // Icon names the *destination*, not the current mode
   const WallToggleBtn = () => {
     if (sessionViewMode === 'wall') {
-      const flat = localStorage.getItem('session-view-mode-flat') || 'cards'
-      const icon = flat === 'list' ? '☰' : '⊞'
       return (
-        <button className="wall-toggle-btn active" title="Exit wall view" onClick={toggleWall}>{icon}</button>
+        <button className="wall-toggle-btn active" title="Exit wall view" onClick={toggleWall}>⊞</button>
       )
     }
     return (
@@ -634,6 +634,19 @@ export default function App() {
     )
   }
 
+  // Finished sessions, newest first unless the user picks another order.
+  const [reviewSort, setReviewSort] = useState(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem('review-sort') || 'null')
+      if (v && ['age', 'cwd', 'status'].includes(v.key) && (v.dir === 1 || v.dir === -1)) return v
+    } catch {}
+    return { key: 'age', dir: -1 }
+  })
+  const toggleReviewSort = (key) => setReviewSort(prev => {
+    const next = prev.key === key ? { key, dir: -prev.dir } : { key, dir: key === 'age' ? -1 : 1 }
+    try { localStorage.setItem('review-sort', JSON.stringify(next)) } catch {}
+    return next
+  })
   const [showHidden, setShowHidden] = useState(() => localStorage.getItem('show-hidden') === '1')
   const changeShowHidden = (v) => { setShowHidden(v); if (v) localStorage.setItem('show-hidden', '1'); else localStorage.removeItem('show-hidden'); settingsApi.saveSettings({ 'show-hidden': v ? '1' : '0' }).catch(() => {}) }
   const [showCrew, setShowCrew] = useState(() => localStorage.getItem('show-crew') !== '0')
@@ -920,8 +933,8 @@ export default function App() {
         localStorage.removeItem('status-filter')
       }
       if (d['session-view-mode']) {
-        const v = d['session-view-mode']
-        if (['cards', 'list', 'wall'].includes(v)) {
+        const v = d['session-view-mode'] === 'list' ? 'cards' : d['session-view-mode']
+        if (['cards', 'wall'].includes(v)) {
           setSessionViewMode(v)
           localStorage.setItem('session-view-mode', v)
         }
@@ -1735,8 +1748,12 @@ export default function App() {
   const needsYou = sortFav(needsYouRaw)
   // Split the non-needs partition into active workers vs idle-reviewed sessions.
   const working = sortFav(workingRaw.filter(({ a }) => !a.reviewed))
-  const review = sortFav(workingRaw.filter(({ a }) => a.reviewed))
+  const review = sortFav(sortRows(workingRaw.filter(({ a }) => a.reviewed), reviewSort))
   const visibleSessionIds = shownActiveWithFav.filter(s => s.id && !s.nonce).map(s => s.id)
+  // Keyboard moves through the rows in the order they are shown.
+  useRowKeys(
+    view === 'active' && sessionViewMode !== 'wall' ? [...needsYou, ...(showWorking ? working : []), ...review] : [],
+    selected, selectSession, openFull)
 
   const badgeCount = dockBadgeCount(needsYou)
 
@@ -2022,15 +2039,6 @@ export default function App() {
                     )
                   })()}
                 </div>
-                {/* View mode switcher — cards/list only; visible when not in wall view */}
-                {sessionViewMode !== 'wall' && (
-                  <div className="view-mode-btns">
-                    <button className={`view-mode-btn ${(sessionViewMode === 'cards' || sessionViewMode === null) ? 'active' : ''}`}
-                            title="Card view" onClick={() => changeSessionViewMode('cards')}>⊞</button>
-                    <button className={`view-mode-btn ${sessionViewMode === 'list' ? 'active' : ''}`}
-                            title="List view" onClick={() => changeSessionViewMode('list')}>☰</button>
-                  </div>
-                )}
               </div>
               {/* Script chips — shown when selected session's cwd has scripts */}
               {scriptChips.length > 0 && selected?.cwd && (
@@ -2073,24 +2081,6 @@ export default function App() {
                 onClick={() => { setFocusMode(false); setLauncherOpen(true) }}
                 title="New session (⌘↩)"
               >+</button>
-
-              {/* List view — flat compact rows */}
-              {sessionViewMode === 'list' && shownActiveWithFav.length > 0 && (
-                <ListView
-                  needsYou={needsYou}
-                  working={working}
-                  review={review}
-                  selected={selected}
-                  onSelect={selectSession}
-                  onOpenFull={openFull}
-                  onKill={handleKillSession}
-                  onCancelPending={handleCancelPending}
-                  onTakeover={handleTakeover}
-                  killing={killing}
-                  heldBySession={heldBySession}
-                  onRespondApproval={respondApproval}
-                />
-              )}
 
               {/* Cards view (default) — needs-you / working / review bands */}
               {(sessionViewMode === 'cards' || sessionViewMode === null) && (
@@ -2163,6 +2153,15 @@ export default function App() {
                       <div className="section-head">
                         <span className="section-title">Review</span>
                         <span className="section-count">{review.length}</span>
+                        <span className="review-sort">
+                          {[['age', 'Recent'], ['cwd', 'Folder'], ['status', 'Status']].map(([key, label]) => (
+                            <button key={key} className={`list-sort-btn${reviewSort.key === key ? ' active' : ''}`}
+                                    title={`Sort by ${label.toLowerCase()}`}
+                                    onClick={() => toggleReviewSort(key)}>
+                              {label}{reviewSort.key === key ? (reviewSort.dir === 1 ? ' ↑' : ' ↓') : ''}
+                            </button>
+                          ))}
+                        </span>
                       </div>
                       <ul className="working-list">
                         {review.map(({ s, a }) => (
@@ -2202,7 +2201,7 @@ export default function App() {
                       : <>No {controlFilter} sessions. <button className="link-btn" onClick={() => changeControlFilter('all')}>Show all {active.length}</button></>}
                 </div>
               )}
-              {shownActiveWithFav.length > 0 && sessionViewMode === 'cards' && needsYou.length === 0 && working.length > 0 && review.length === 0 && (
+              {shownActiveWithFav.length > 0 && sessionViewMode !== 'wall' && needsYou.length === 0 && working.length > 0 && review.length === 0 && (
                 <div className="empty empty-calm">
                   Nothing needs you. {working.length} agent{working.length === 1 ? '' : 's'} working.
                 </div>

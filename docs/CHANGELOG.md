@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-01
 
+### One sessions view instead of Card and List
+
+**Why**: Card view showed finished sessions as plain rows under Review, so with nothing running it looked the same as List view and the ⊞/☰ toggle did nothing visible.
+
+**App.jsx**: the toggle and `ListView` are gone. Needs-you sessions stay cards, Working and Review stay rows. Review rows sort by Recent (default, newest first), Folder or Status, with starred sessions on top; the choice is kept in `localStorage` (`review-sort`). j/k move the selection and Enter opens it, as List view did. A saved "list" mode opens the merged view. **SessionGrid.jsx**: `ListView`/`ListRow` replaced by `sortRows` and `useRowKeys`. **SettingsPanel.jsx**: "List" removed from the default-view choices. **App.css**: the row × shows on hover.
+
 ### Resume works for V3 sessions
 
 **Root cause fixed**: `tmux.spawn` passed the dispatch default `--agent-engine v2` to every spawn, resumes included. kiro-cli 3.8 refuses to continue a V3 (`sess_*`) conversation under v2 ("ensure-session: KAS source -> V2 target not supported"), so the pane died after five seconds and the session stayed "Done".

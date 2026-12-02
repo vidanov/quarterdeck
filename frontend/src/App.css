@@ -1325,6 +1325,9 @@ body {
   cursor: pointer;
 }
 .working-row:hover { background: var(--gray-bg); }
+.working-row:hover .card-kill,
+.working-row .card-kill:focus-visible { visibility: visible; opacity: 1; }
+.review-sort { margin-left: auto; display: flex; gap: 4px; }
 .working-selected { border-color: var(--accent); }
 .working-spinner {
   color: #16a34a;
