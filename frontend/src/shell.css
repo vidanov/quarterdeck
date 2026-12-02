@@ -1299,3 +1299,12 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
   .rp { animation: none; }
 }
+
+/* Chat quotes: the dim colour plus 0.92 opacity made quoted drafts the
+   hardest text to read in the transcript. Full text colour; the bar marks it. */
+.chat-assistant-text .md-quote {
+  color: var(--text);
+  opacity: 1;
+  border-left: 3px solid var(--border-strong);
+  padding-left: 12px;
+}

@@ -726,3 +726,33 @@ class TestResumeRace:
         r = self._spawn(tmp_path, "tmux new-session timed out")
         assert not r["ok"]
         assert "timed out" in r["error"]
+
+
+class TestSessionListTimeout:
+    """A slow list-sessions after launch made every poll and pane request
+    fail with 500 for minutes, while the sessions were alive."""
+
+    def setup_method(self):
+        tm._list_sessions_cache.clear()
+
+    def teardown_method(self):
+        tm._list_sessions_cache.clear()
+
+    def test_timeout_returns_the_last_list(self):
+        with patch.object(tm, "_tmux", return_value="kiro-a\nkiro-b\n"):
+            assert tm.list_tmux_sessions() == ["kiro-a", "kiro-b"]
+        tm.invalidate_session_cache()
+        with patch.object(tm, "_tmux", side_effect=tm.TmuxError("timed out")):
+            assert tm.list_tmux_sessions() == ["kiro-a", "kiro-b"]
+
+    def test_first_timeout_retries_with_a_longer_limit(self):
+        calls = []
+
+        def fake(*args, timeout=10, **kwargs):
+            calls.append(timeout)
+            if len(calls) == 1:
+                raise tm.TmuxError("timed out")
+            return "kiro-a\n"
+        with patch.object(tm, "_tmux", side_effect=fake):
+            assert tm.list_tmux_sessions() == ["kiro-a"]
+        assert calls == [3, 10]

@@ -178,10 +178,15 @@ async def lifespan(_app: FastAPI):
             get_projects()
         except Exception:
             pass
+    # The archive index parses every session file once (about 8 s). Later, so
+    # it does not compete with the first session polls after launch.
+    def _warm_archive_index():
+        time.sleep(45)
         try:
             _archive_snapshot()
         except Exception:
             pass
+    threading.Thread(target=_warm_archive_index, daemon=True, name="archive-warmup").start()
     threading.Thread(target=_warm_projects_cache, daemon=True, name="projects-warmup").start()
     threading.Thread(target=_sessions_bg_refresh, daemon=True, name="sessions-bg-refresh").start()
 

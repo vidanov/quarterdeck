@@ -161,7 +161,17 @@ def list_tmux_sessions() -> list[str]:
         return cached
     # Short timeout: this runs on the poll path, and a tmux server that has
     # wedged must fail the poll rather than park a request thread for 10s.
-    out = _tmux("list-sessions", "-F", "#{session_name}", check=False, timeout=3)
+    # In the first minutes after launch the call can miss 3s while the backend
+    # warms its caches (seen 2026-12-02: every poll and pane request failed
+    # with 500 for 2.5 minutes, while tmux answered a shell in 0.05s). A list
+    # from a few seconds ago is a better answer than an error, so a timeout
+    # returns the last list; with none yet, it retries once with a longer limit.
+    try:
+        out = _tmux("list-sessions", "-F", "#{session_name}", check=False, timeout=3)
+    except TmuxError:
+        if cached is not None:
+            return cached
+        out = _tmux("list-sessions", "-F", "#{session_name}", check=False, timeout=10)
     result = [line for line in out.splitlines() if line]
     _list_sessions_cache["data"] = result
     _list_sessions_cache["ts"] = now

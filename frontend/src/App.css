@@ -49,17 +49,17 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-  --bg: #fcfcfa;            /* page ground: near-white stone, for text contrast */
-  --side: #f3f3ef;          /* sidebar, a second neutral layer */
+  --bg: #ffffff;            /* page ground: white, the chat reads on it */
+  --side: #f5f5f2;          /* sidebar, a second neutral layer */
   --surface: #ffffff;       /* cards, panels, composer */
-  --gray-bg: #f1f1ed;       /* quiet fills, hovers */
+  --gray-bg: #f2f2ef;       /* quiet fills, hovers, user bubble */
   --hover: rgba(17, 20, 24, 0.045);
   --selected: rgba(17, 20, 24, 0.075);
   --border: rgba(17, 20, 24, 0.11);
   --border-strong: rgba(17, 20, 24, 0.19);
-  --text: #1f2226;
+  --text: #16181b;
   --text-strong: #121417;
-  --text-dim: #575b62;
+  --text-dim: #4b4f56;
   --accent: #17803d;        /* Quarterdeck green: primary action, selection, running */
   --accent-hover: #126b33;
   --accent-bg: rgba(23, 128, 61, 0.09);
@@ -79,17 +79,17 @@
 }
 
 html[data-theme="light"] {
-  --bg: #fcfcfa;            /* page ground: near-white stone, for text contrast */
-  --side: #f3f3ef;          /* sidebar, a second neutral layer */
+  --bg: #ffffff;            /* page ground: white, the chat reads on it */
+  --side: #f5f5f2;          /* sidebar, a second neutral layer */
   --surface: #ffffff;       /* cards, panels, composer */
-  --gray-bg: #f1f1ed;       /* quiet fills, hovers */
+  --gray-bg: #f2f2ef;       /* quiet fills, hovers, user bubble */
   --hover: rgba(17, 20, 24, 0.045);
   --selected: rgba(17, 20, 24, 0.075);
   --border: rgba(17, 20, 24, 0.11);
   --border-strong: rgba(17, 20, 24, 0.19);
-  --text: #1f2226;
+  --text: #16181b;
   --text-strong: #121417;
-  --text-dim: #575b62;
+  --text-dim: #4b4f56;
   --accent: #17803d;        /* Quarterdeck green: primary action, selection, running */
   --accent-hover: #126b33;
   --accent-bg: rgba(23, 128, 61, 0.09);

@@ -6,6 +6,14 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Honest resume, tmux fallback, white chat ground
+
+**"Session resumed" when it was not** (`App.jsx`): after the resume call the toast said "Session resumed" at once. In the installed app the session did start (tmux had it), but `/api/sessions` was failing, so it never showed up and the claim read as false. The toast now says "Starting session…" and switches to "Session resumed" only when the session is in the list, then opens it. After 60 s without it, it says so. An HTTP error from resume shows its message instead of "backend unreachable".
+
+**500s for minutes after launch** (`backend/tmux_manager.py`): in the first 2.5 minutes after a launch, `tmux list-sessions` missed its 3 s limit again and again, while tmux answered a shell in 0.05 s. Every poll, pane and resume request then failed with 500 and the home view showed "Sessions are refreshing. Retrying…" with 0 sessions. A timeout now returns the last list; with no list yet it retries once with 10 s. Tests: `TestSessionListTimeout`. The archive index warm-up waits 45 s after launch so it does not add to the startup load. The exact cause of the slow calls is not pinned down: plain busy threads and the archive scan did not reproduce it in dev.
+
+**Chat contrast** (`App.css`, `shell.css`): light theme ground is white (`#ffffff`), text `#16181b` (17.8:1), dim text `#4b4f56` (8.2:1 on white). Quotes in the transcript use the full text colour instead of dim text at 0.92 opacity.
+
 ### Archive search in a third of a second; lighter ground; quieter sidebar
 
 **Slow app, search not working** (`backend/api.py`): `/api/archive` parsed every session file on each request, 5345 V1 json files (1.6 GB) plus the V3 sessions, and read `names.json` once per file. Requests took 18 to 34 seconds. Nine ran at once, held the GIL and starved the tmux polls: 899 "tmux list-sessions timed out" lines and 500s on `/api/sessions`, while tmux itself answered in 0.05 s. An index now keeps title, cwd and dates per file, keyed by mtime. A search stats the files and re-reads only changed ones, under one lock, so concurrent searches share one refresh. Renames from `names.json` are applied per request. The index is built at startup next to the projects cache. Measured: 7.7 s cold once, then 0.27 to 0.35 s per search.

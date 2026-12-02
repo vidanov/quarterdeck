@@ -1402,8 +1402,12 @@ export default function App() {
   useEffect(() => {
     if (!openWhenListed) return
     const s = sessions.find(x => x.id === openWhenListed.id)
-    if (s) { setOpenWhenListed(null); changeView('active'); selectSession(s); return }
-    if (Date.now() - openWhenListed.at > 20000) setOpenWhenListed(null)
+    if (!s) return
+    // "Resumed" only once the session is really in the list: the backend can
+    // start it while the list still fails, and claiming success then was false.
+    setOpenWhenListed(null)
+    notify(openWhenListed.already ? 'Already running' : 'Session resumed')
+    changeView('active'); selectSession(s)
   }, [sessions, openWhenListed]) // eslint-disable-line react-hooks/exhaustive-deps
   const resumeAndOpen = (id, { onNotFound } = {}) => {
     unmarkKilling(id)  // ended a moment ago? show it again at once
@@ -1412,11 +1416,18 @@ export default function App() {
       .then(d => {
         if (d.error && onNotFound && d.error.includes('not found')) return onNotFound()
         if (d.error) { notify(`Resume failed: ${d.error}`, 'error'); return }
-        notify(d.already_running ? 'Already running' : 'Session resumed')
-        setOpenWhenListed({ id, at: Date.now() })
+        notify('Starting session…')
+        setOpenWhenListed({ id, already: !!d.already_running })
+        // Polls change `sessions`, which runs the effect above. If the session
+        // never shows up, say so instead of going quiet.
+        setTimeout(() => setOpenWhenListed(cur => {
+          if (cur?.id !== id) return cur
+          notify('The session started but has not shown up yet. It may still be loading; check Sessions in a minute.', 'error')
+          return null
+        }), 60000)
       })
-      .catch(() => notify('Resume failed: backend unreachable', 'error'))
-      .finally(() => refreshBurst([800, 2500, 5000]))
+      .catch(err => notify(err?.status ? `Resume failed: ${err.message}` : 'Resume failed: backend unreachable', 'error'))
+      .finally(() => refreshBurst([800, 2500, 5000, 10000, 20000]))
   }
   const handleResumeSession = (session) => resumeAndOpen(session.id)
 
