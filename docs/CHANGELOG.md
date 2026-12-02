@@ -6,6 +6,20 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Sidebar toggle, back and forward; no moving status icons
+
+**Why**: the user asked for the Claude app's top-left controls and found the moving icons distracting.
+
+**Toolbar** (`App.jsx`, `Icons.jsx`, `shell.css`): a fixed group at the top-left holds Hide/Show sidebar (⌘\\), Back (⌘[) and Forward (⌘]). It stays in the same spot whether the sidebar is shown or hidden; the wordmark shares its row. A history step is a view or a session open in it (up to 50). Ghost and pending ids of a starting chat are skipped, and steps whose session is gone are skipped on the way back. The hidden state is kept in `localStorage` (`sidebar-hidden`). Phones keep the menu bar and do not show the toolbar.
+
+**Motion** (`App.jsx`, `shell.css`): Working and Review rows used `.working-spinner` for their glyphs (⟳, ✓, ◉), so even the Review ticks rotated. They are now static dots, the same as the sidebar's. The sidebar's breathing dot, the card pulse/breathe, the attention dot flash and the wall tile pulses are off. Animations stay only for something the user just started: the chat thinking line, the command bar spinner, the mic and cursors.
+
+**Approval prompt** (`DetailPanel.jsx`, `shell.css`): the inline Permission required card sat above the transcript and squeezed it to a thin strip. It now sits between the transcript and the composer, its pane excerpt is capped at 168px with leading blank lines trimmed, and Allow once is the green primary button. Checked with a real session in dev and a mocked permission menu: the default agent has no preToolUse hook and trusts shell, so a live prompt could not be forced without changing the user's agent config.
+
+**Attention**: sessions with `status: 'error'` (a V3 turn that failed while the session is alive, `acp_observer`) are listed again and land in Needs you; `attention.test.js` "idle sessions…" now matches the rule from 360f094 (idle goes to Review as Done) and passes.
+
+**Also**: the home prompt shows one focus ring on the card instead of a green box inside it. Favourite and fullscreen buttons have aria-labels. Checked in the real pywebview (WebKit) window built from this branch: layout, the New York wordmark and the toolbar render as in the browser.
+
 ### Needs you first: stalled sessions surface, sidebar sorts
 
 **Why**: the user's review of the new layout: Claude's own sidebar has no place that shows what waits on you and no way to order by recency. Quarterdeck keeps its Needs you / Working / Finished grouping and puts Needs you where the eye lands first.

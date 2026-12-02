@@ -4,6 +4,7 @@ Quarterdeck's interface since 2026-12-02: a Claude-style workspace in Quarterdec
 
 ## Layout
 
+- Top-left toolbar, fixed: Hide/Show sidebar (⌘\\), Back (⌘[), Forward (⌘]). Same spot with the sidebar shown or hidden; the wordmark shares its row. Hidden on phones.
 - Left sidebar, 264px: wordmark, New session, the four views (Sessions, Collections, Stats, Stacks), then every live session in three groups: Needs you, Working, Finished (first 30, "Show all" for the rest). Profile, Snapshot and Settings sit in the footer.
 - Needs you is always the first group, always rendered: an amber block listing each session with its action (Blocked, Link lost, No output), or "Nothing is waiting on you." It counts approvals, errors, link-lost sessions and working sessions with no output past the stall limit (`state/attention.js`).
 - Finished sorts by Recent (default), Folder or Status from its header; the same choice drives the home list. Sorted by folder, rows get folder subheads.
@@ -52,8 +53,9 @@ Drawn SVG in `frontend/src/components/Icons.jsx`: 24-unit grid, round caps, 1.8 
 ## Motion
 
 - 120-260ms, `--ease-out` (cubic-bezier(0.22, 1, 0.36, 1)).
-- Running sessions breathe a soft ring on their sidebar dot; waiting sessions hold a static amber ring.
-- The drawer slides in on phones. `prefers-reduced-motion` turns the breathing and transitions off.
+- Status never moves. Running, waiting and error show as still dots with a soft ring in green, amber or red; finished rows show a grey dot. No spinners, pulses or breathing on status marks.
+- Motion is for feedback on something the user just did: the chat thinking line, the command bar spinner, the mic, cursors.
+- The drawer slides in on phones. `prefers-reduced-motion` turns transitions off.
 
 ## Rules
 

@@ -30,5 +30,6 @@ export const IconSidebar = make(<><rect x="3" y="4" width="18" height="16" rx="2
 export const IconSend = make(<path d="M12 19V5M5 12l7-7 7 7" />, 2.2)
 export const IconSearch = make(<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>)
 export const IconChevronRight = make(<path d="m9 6 6 6-6 6" />, 2)
+export const IconChevronLeft = make(<path d="m15 6-6 6 6 6" />, 2)
 export const IconChevronDown = make(<path d="m6 9 6 6 6-6" />, 2)
 export const IconTerminal = make(<path d="m4 17 6-5-6-5M12 19h8" />, 2)

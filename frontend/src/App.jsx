@@ -47,7 +47,7 @@ import CollectionsPanel from './components/CollectionsPanel'
 import { CardReply, SessionCard, AttentionBar, sortRows, useRowKeys } from './components/SessionGrid'
 import StacksView from './components/StacksView'
 import Sidebar from './components/Sidebar'
-import { IconMenu, IconPlus, IconChevronDown, IconChevronRight } from './components/Icons'
+import { IconMenu, IconPlus, IconChevronDown, IconChevronRight, IconChevronLeft, IconSidebar } from './components/Icons'
 import { QuickCreate, CommandBar, PaletteBar, NewSessionLauncher, OrganizePanel } from './components/Launcher'
 import Markdown from './components/Markdown'
 import { PasteAttachments, PasteTileCompact } from './components/PasteAttachments'
@@ -507,6 +507,16 @@ export default function App() {
   const [launcherOpen, setLauncherOpen] = useState(false)
   // Phone only: the sidebar is a drawer; on wider screens it is always shown.
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  // Desktop: the rail can be put away for a wider reading column (⌘\).
+  const [sidebarHidden, setSidebarHidden] = useState(() => {
+    try { return localStorage.getItem('sidebar-hidden') === '1' } catch { return false }
+  })
+  const toggleSidebar = useCallback(() => {
+    setSidebarHidden(v => {
+      try { localStorage.setItem('sidebar-hidden', v ? '0' : '1') } catch { /* private window */ }
+      return !v
+    })
+  }, [])
   const [launcherCwd, setLauncherCwd] = useState('')
 
   // Script chips — load scripts for selected session's cwd
@@ -1627,8 +1637,11 @@ export default function App() {
   }
 
   const active = sessions.filter(s => {
-    // 'stalled' (link lost) stays: it waits on the user to reanimate it.
-    if (!['thinking', 'running', 'awaiting-approval', 'stalled', 'idle', 'starting'].includes(s.status)) return false
+    // 'stalled' (link lost) waits on the user to reanimate it. 'error' is a
+    // V3 turn that failed with the session still alive (acp_observer); a V1
+    // lock with a dead pid is deleted by the next /api/sessions pass, so it
+    // only flickers. Both need the user, so both stay.
+    if (!['thinking', 'running', 'awaiting-approval', 'stalled', 'error', 'idle', 'starting'].includes(s.status)) return false
     // Hide machine-owned workers unless showHidden is on. Defaults: if
     // visible is undefined (old server), treat as true for safety.
     if (s.visible === false && !showHidden) return false
@@ -1652,7 +1665,7 @@ export default function App() {
     }
     const groupCards = Object.entries(groups).map(([gid, members]) => {
       // Aggregate state: worst status wins
-      const statusPriority = ['awaiting-approval', 'thinking', 'running', 'idle', 'starting']
+      const statusPriority = ['awaiting-approval', 'error', 'stalled', 'thinking', 'running', 'idle', 'starting']
       const status = statusPriority.find(p => members.some(m => m.status === p)) || members[0].status
       const primary = members.find(m => m.role === 'primary') || members[0]
       return {
@@ -1790,8 +1803,74 @@ export default function App() {
     }
   }, [badgeCount])
 
+  // Back / forward, as in a browser or the Claude app. A step is a place:
+  // a view, or a session open in it. Ghost and pending ids of a chat still
+  // starting are skipped, so its real id lands as one step.
+  const [hist, setHist] = useState({ stack: [], idx: -1 })
+  const here = `${view}|${selected?.id || ''}`
+  const herePassing = /^(opt-|pending:)/.test(selected?.id || '')
+  useEffect(() => {
+    if (herePassing) return
+    setHist(h => {
+      if (h.stack[h.idx] === here) return h
+      const stack = [...h.stack.slice(0, h.idx + 1), here].slice(-50)
+      return { stack, idx: stack.length - 1 }
+    })
+  }, [here, herePassing])
+  const reachable = (loc) => {
+    const id = loc.split('|')[1]
+    return !id || sessions.some(x => x.id === id)
+  }
+  const historyGo = (delta) => {
+    let idx = hist.idx + delta
+    // Skip sessions that are gone since; their step has nothing to show.
+    while (hist.stack[idx] && !reachable(hist.stack[idx])) idx += delta
+    const loc = hist.stack[idx]
+    if (!loc) return
+    const [v, id] = loc.split('|')
+    setHist(h => ({ ...h, idx }))
+    setExpanded(false)
+    if (id) {
+      if (v !== view) changeView(v)
+      selectSession(sessions.find(x => x.id === id))
+    } else {
+      if (selected) selectSession(null)
+      if (v !== view) changeView(v)
+    }
+  }
+  const canBack = hist.stack.slice(0, Math.max(hist.idx, 0)).some(reachable)
+  const canForward = hist.stack.slice(hist.idx + 1).some(reachable)
+  const historyGoRef = useRef(historyGo)
+  historyGoRef.current = historyGo
+  // ⌘[ / ⌘] step through it, ⌘\ shows or hides the sidebar.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey) return
+      if (e.key === '[') { e.preventDefault(); historyGoRef.current(-1) }
+      else if (e.key === ']') { e.preventDefault(); historyGoRef.current(1) }
+      else if (e.key === '\\') { e.preventDefault(); toggleSidebar() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [toggleSidebar])
+
   return (
-    <div className="app">
+    <div className={`app ${sidebarHidden ? 'app-sb-hidden' : ''}`}>
+      <div className="app-nav" role="toolbar" aria-label="Navigation">
+        <button type="button" onClick={toggleSidebar}
+                title={sidebarHidden ? 'Show sidebar (⌘\\)' : 'Hide sidebar (⌘\\)'}
+                aria-label={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'} aria-pressed={!sidebarHidden}>
+          <IconSidebar size={17} />
+        </button>
+        <button type="button" onClick={() => historyGo(-1)} disabled={!canBack}
+                title="Back (⌘[)" aria-label="Back">
+          <IconChevronLeft size={17} />
+        </button>
+        <button type="button" onClick={() => historyGo(1)} disabled={!canForward}
+                title="Forward (⌘])" aria-label="Forward">
+          <IconChevronRight size={17} />
+        </button>
+      </div>
       {/* Claude-style shell: sessions and views live in the left rail, the
           main column shows the open session, or the current view when none is
           open. On a phone the rail becomes a drawer behind the menu button. */}
@@ -2103,7 +2182,7 @@ export default function App() {
                           {needsYou.map(({ s, a }) => (
                             <li key={s.id} className={`working-row working-row-needs ${selected?.id === s.id ? 'working-selected' : ''}`}
                                 onClick={() => selectSession(s)}>
-                              <span className="working-spinner" style={{color:'var(--accent)'}}>◉</span>
+                              <span className="sb-dot sb-dot-wait" aria-hidden="true" />
                               <span className="working-name" title={s.title || ''}>{s.name}</span>
                               <span className="working-state">{a.action}</span>
                             </li>
@@ -2131,7 +2210,7 @@ export default function App() {
                             <li key={s.id} className={`working-row ${selected?.id === s.id ? 'working-selected' : ''}`}
                                 onClick={() => s.control !== 'starting' && selectSession(s)}
                                 onDoubleClick={() => s.control !== 'starting' && openFull(s)}>
-                              <span className="working-spinner" aria-hidden="true">⟳</span>
+                              <span className="sb-dot sb-dot-run" aria-hidden="true" />
                               <span className="working-name" title={s.title || ''}>{s.name}</span>
                               {s.gated && <span className="card-gated" title="Tool calls held for approval">🔒</span>}
                               <span className="working-folder">{s.folder || showPath(s)}</span>
@@ -2173,7 +2252,7 @@ export default function App() {
                           <li key={s.id} className={`working-row working-row-review ${selected?.id === s.id ? 'working-selected' : ''}`}
                               onClick={() => s.control !== 'starting' && selectSession(s)}
                               onDoubleClick={() => s.control !== 'starting' && openFull(s)}>
-                            <span className="working-spinner" aria-hidden="true">✓</span>
+                            <span className="sb-dot" aria-hidden="true" />
                             <span className="working-name" title={s.title || ''}>{s.name}</span>
                             {s.gated && <span className="card-gated" title="Tool calls held for approval">🔒</span>}
                             <span className="working-folder">{s.folder || showPath(s)}</span>

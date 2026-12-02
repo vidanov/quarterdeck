@@ -2,12 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { partitionByAttention, dockBadgeCount } from './attention.js'
 
-test('idle sessions offer Your turn without a Dock notification', () => {
-  const { needsYou } = partitionByAttention([
+// Since 360f094 a finished (idle) session is read, not answered: it goes to
+// Review as Done instead of Needs you, and never badges the Dock.
+test('idle sessions go to Review as Done, without a Dock notification', () => {
+  const { needsYou, working } = partitionByAttention([
     { id: 'own', status: 'idle', control: 'managed' },
     { id: 'other', status: 'idle', control: 'foreign' },
   ])
-  assert.equal(needsYou.length, 2)
+  assert.equal(needsYou.length, 0)
+  assert.deepEqual(working.map(x => [x.s.id, x.a.reviewed, x.a.action]),
+    [['own', true, 'Done'], ['other', true, 'Done']])
   assert.equal(dockBadgeCount(needsYou), 0)
 })
 

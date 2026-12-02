@@ -172,13 +172,9 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   background: var(--text-dim);
   opacity: 0.45;
 }
-.sb-dot-run { background: var(--accent); opacity: 1; animation: sb-breathe 2.4s ease-in-out infinite; }
+.sb-dot-run { background: var(--accent); opacity: 1; box-shadow: 0 0 0 3px var(--accent-bg); }
 .sb-dot-wait { background: var(--yellow); opacity: 1; box-shadow: 0 0 0 3px var(--yellow-bg); }
 .sb-dot-error { background: var(--red); opacity: 1; box-shadow: 0 0 0 3px var(--red-bg); }
-@keyframes sb-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 var(--accent-bg); }
-  50% { box-shadow: 0 0 0 4px var(--accent-bg); }
-}
 .sb-more {
   margin: 4px 8px 0;
   padding: 4px 0;
@@ -416,9 +412,13 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 .chat-steering-summary, .chat-doc-summary { border-radius: 8px; background: none; }
 .chat-ts, .chat-meta-user { color: var(--text-dim); }
 
-/* Approval prompt inside the panel. */
+/* Approval prompt inside the panel. It sits between the transcript and the
+   composer, where the answer is typed, instead of above the conversation
+   where it squeezed the transcript to a strip. */
+.detail-panel > .detail-prompt { order: 5; flex-shrink: 0; }
+.detail-panel > .detail-footer { order: 6; }
 .detail-prompt {
-  margin: 12px max(20px, calc((100% - 760px) / 2)) 0;
+  margin: 8px max(20px, calc((100% - 760px) / 2)) 4px;
   border: 1px solid color-mix(in srgb, var(--yellow) 40%, transparent);
   background: var(--yellow-bg);
   border-radius: var(--radius-lg);
@@ -431,6 +431,8 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   border-radius: 8px;
   color: var(--text);
   font-family: var(--font-mono);
+  max-height: 168px;
+  overflow: auto;
 }
 .detail-prompt-actions button {
   border-radius: 8px;
@@ -442,8 +444,8 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   padding: 6px 12px;
 }
 .detail-prompt-actions button:hover { background: var(--hover); }
-.detail-prompt-actions .prompt-allow { background: var(--text-strong); color: var(--bg); border-color: transparent; }
-.detail-prompt-actions .prompt-allow:hover { background: var(--text); }
+.detail-prompt-actions .prompt-allow { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.detail-prompt-actions .prompt-allow:hover { background: var(--accent-hover); }
 
 /* ── Composer: a floating card in the reading column ──────────────────── */
 .detail-footer {
@@ -664,10 +666,8 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 .working-row:hover { background: var(--hover); }
 .working-row.working-selected { background: var(--selected); }
 .working-row-needs { border-left: none; }
-.working-row-needs .working-spinner { color: var(--yellow) !important; }
 .working-name { color: var(--text-strong); font-weight: 500; }
 .working-folder, .working-time, .working-state { color: var(--text-dim); font-size: 12.5px; }
-.working-spinner { color: var(--text-dim); }
 .empty { color: var(--text-dim); font-size: 14px; padding: 48px 0; text-align: center; }
 
 /* ── Settings ─────────────────────────────────────────────────────────── */
@@ -958,3 +958,61 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 .section-chevron { display: inline-flex; align-items: center; color: var(--text-dim); }
 /* Card titles are names, not code: UI sans like the sidebar rows. */
 .card .card-warp-name { font-family: var(--font-ui); font-weight: 600; letter-spacing: -0.005em; }
+
+/* Status is shown by colour, never by motion: no looping pulses, spins or
+   breathing on status marks (the user found moving icons distracting).
+   Feedback for an action in progress (chat thinking line, command spinner,
+   mic, cursors) keeps its animation. */
+.card.card-awaiting, .card.card-thinking, .attention-dot,
+.wall-tile-live, .wall-tile-waiting, .term-thinking, .dsn-tab-attention { animation: none; }
+.working-row .sb-dot { margin: 0 2px; }
+
+/* ── Navigation toolbar: sidebar toggle, back, forward ─────────────────
+   Pinned top-left, same spot with the sidebar shown or hidden, as in the
+   Claude app. The wordmark moves right to share the row. */
+.app-nav {
+  position: fixed;
+  top: 12px;
+  left: 10px;
+  z-index: 140;
+  display: flex;
+  gap: 2px;
+}
+.app-nav button {
+  width: 30px; height: 30px;
+  display: inline-grid; place-items: center;
+  border: none; border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background 0.12s var(--ease-out), color 0.12s var(--ease-out);
+}
+.app-nav button:hover:not(:disabled) { background: var(--hover); color: var(--text-strong); }
+.app-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.app-nav button:disabled { opacity: 0.35; cursor: default; }
+.sb-brand { padding-left: 112px; padding-top: 15px; min-height: 30px; }
+.sb-wordmark { font-size: 17px; }
+.sb-logo { width: 20px; height: 20px; }
+
+/* Sidebar hidden: the main column takes the full width and keeps the
+   toolbar's corner clear. */
+.app.app-sb-hidden { grid-template-columns: 0 minmax(0, 1fr); }
+.app.app-sb-hidden .sidebar { visibility: hidden; border-right: none; }
+.app.app-sb-hidden .main-layout:not(.has-detail) { padding-top: 56px; }
+.app.app-sb-hidden .detail-header { padding-left: 120px; }
+/* The maximised panel covers the corner too. */
+.detail-panel.detail-expanded .detail-header { padding-left: 120px; }
+
+@media (max-width: 768px) {
+  .app-nav { display: none; }
+  .sb-brand { padding-left: 16px; }
+  .app.app-sb-hidden .sidebar { visibility: visible; }
+  .app.app-sb-hidden .main-layout:not(.has-detail) { padding-top: 0; }
+  .app.app-sb-hidden .detail-header,
+  .detail-panel.detail-expanded .detail-header { padding-left: 16px; }
+}
+
+/* The prompt card is the focus target, not the bare input inside it: one
+   ring on the card instead of a green box nested in it. */
+.qc-bar .qc-input:focus, .qc-bar .qc-input:focus-visible { outline: none; }
+.qc-bar:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }

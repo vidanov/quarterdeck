@@ -2329,6 +2329,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
             return (
               <button className={`detail-icon detail-icon-fav${isFav ? ' active' : ''}`}
                       title={isFav ? 'Remove from favourites' : 'Add to favourites'}
+                      aria-label={isFav ? 'Remove from favourites' : 'Add to favourites'} aria-pressed={isFav}
                       onClick={() => onToggleFavourite(session)}>
                 {isFav ? <IconStarFilled /> : <IconStar />}
               </button>
@@ -2336,7 +2337,8 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
           })()}
           {/* Expand/fullscreen — always present */}
           <button className="detail-icon detail-icon-expand" onClick={onToggleExpand}
-                  title={expanded ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}>
+                  title={expanded ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
+                  aria-label={expanded ? 'Exit fullscreen' : 'Fullscreen'}>
             {expanded ? <IconCollapse /> : <IconExpand />}
           </button>
           {/* Items below hidden for foreign/archived sessions — no input possible */}
@@ -2554,7 +2556,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
       {prompting && (
         <div className="detail-prompt">
           <div className="detail-prompt-label">Permission required</div>
-          <pre className="prompt-pane">{pane.trimEnd().split('\n').slice(-14).join('\n')}</pre>
+          <pre className="prompt-pane">{pane.trimEnd().split('\n').slice(-14).join('\n').replace(/^(\s*\n)+/, '')}</pre>
           <div className="detail-prompt-actions">
             <button className="prompt-allow" onClick={() => respond('allow')} aria-label="Allow once">Allow once</button>
             <button onClick={() => respond('trust')} aria-label="Trust for session">Trust for session</button>
