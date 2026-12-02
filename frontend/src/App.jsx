@@ -46,6 +46,8 @@ import DetailPanel from './components/DetailPanel'
 import CollectionsPanel from './components/CollectionsPanel'
 import { CardReply, SessionCard, AttentionBar, ListView } from './components/SessionGrid'
 import StacksView from './components/StacksView'
+import Sidebar from './components/Sidebar'
+import { IconMenu, IconPlus } from './components/Icons'
 import { QuickCreate, CommandBar, PaletteBar, NewSessionLauncher, OrganizePanel } from './components/Launcher'
 import Markdown from './components/Markdown'
 import { PasteAttachments, PasteTileCompact } from './components/PasteAttachments'
@@ -503,6 +505,8 @@ export default function App() {
   const [focusMode, setFocusMode] = useState(false)
   const toggleFocus = () => setFocusMode(v => !v)
   const [launcherOpen, setLauncherOpen] = useState(false)
+  // Phone only: the sidebar is a drawer; on wider screens it is always shown.
+  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [launcherCwd, setLauncherCwd] = useState('')
 
   // Script chips — load scripts for selected session's cwd
@@ -1768,65 +1772,61 @@ export default function App() {
 
   return (
     <div className="app">
-      {/* In Settings the page is long; the header and view tabs stay pinned
-          so leaving Settings never needs a scroll back up. */}
-      <div className={`app-top ${view === 'settings' ? 'app-top-sticky' : ''}`}>
-      <header className="header">
-        <h1><img src="/app/icon-32.png" alt="" className="header-logo" /><span className="header-wordmark">Quarterdeck</span></h1>
-        <div className="header-stats">
-          {[
-            ['thinking', 'thinking', 'stat-running', s => s.status === 'thinking' || s.status === 'running'],
-            ['awaiting-approval', 'waiting', 'stat-waiting', s => s.status === 'awaiting-approval'],
-            ['idle', 'idle', 'stat-idle', s => s.status === 'idle'],
-          ].map(([key, label, cls, pred]) => (
-            <button key={key}
-                    className={`stat ${cls} stat-btn ${statusFilter === key ? 'stat-on' : ''}`}
-                    title={statusFilter === key ? 'Show all statuses' : `Show only ${label}`}
-                    onClick={() => {
-                      changeView('active')
-                      changeStatusFilter(statusFilter === key ? null : key)
-                    }}>
-              {active.filter(pred).length} {label}
-            </button>
-          ))}
-        </div>
-        {/* Outside the badge strip, not pinned inside it. On a phone the badges
-            scroll sideways, and these used to ride along as sticky elements
-            offset by a hardcoded 100px — which is not the Snapshot button's
-            width (76px), and changes again to "⟳ Saving…" mid-click. So `+` sat
-            on top of the idle badge. A sibling that never scrolls cannot drift. */}
-        <div className="header-actions">
-          <button className="new-btn" onClick={() => setLauncherOpen(v => !v)} title="Launch a new session (⌘↩)">
-            {launcherOpen ? '×' : '+'}
-          </button>
-          <button className="scan-btn" onClick={takeSnapshot} disabled={scanning}>
-            {scanning ? '⟳ Saving…' : '⊙ Snapshot'}
-          </button>
-          <ProfilePill visibleSessionIds={visibleSessionIds}
+      {/* Claude-style shell: sessions and views live in the left rail, the
+          main column shows the open session, or the current view when none is
+          open. On a phone the rail becomes a drawer behind the menu button. */}
+      <Sidebar
+        view={view}
+        onNav={(v) => {
+          setExpanded(false)
+          if (selected) selectSession(null)
+          changeView(v)
+          if (v === 'collections' && !projectsData) loadProjects()
+          if (v === 'stats') { if (!stats) loadStats(); if (!allCorrections) fetch('/api/corrections').then(r=>r.json()).then(d=>setAllCorrections(d.corrections||[])).catch(()=>{}) }
+        }}
+        activeCount={active.length}
+        needsYou={needsYou}
+        working={working}
+        review={review}
+        selectedId={selected?.id}
+        onSelect={(s) => { if (view !== 'active') changeView('active'); selectSession(s) }}
+        onNew={() => {
+          if (selected) { selectSession(null); setExpanded(false) }
+          if (view !== 'active') changeView('active')
+          setLauncherOpen(v => (selected || view !== 'active') ? true : !v)
+        }}
+        launcherOpen={launcherOpen && !selected && view === 'active'}
+        onSnapshot={takeSnapshot}
+        scanning={scanning}
+        profileSlot={<ProfilePill visibleSessionIds={visibleSessionIds}
                        onProfileSwitch={() => settingsApi.getOptions().then(setOptions).catch(() => {})}
-                       onCurrentProfile={setActiveProfileName} />
-          {view === 'active' && !focusMode && null /* view switch moved to Settings → General → Grid */}
-          <button className={`gear-btn ${view === 'settings' ? 'active' : ''}`}
-                  onClick={() => changeView(view === 'settings' ? 'active' : 'settings')}
-                  title="Settings">⚙</button>
-        </div>
-      </header>
+                       onCurrentProfile={setActiveProfileName} />}
+        settingsOn={view === 'settings' && !selected}
+        onSettings={() => {
+          setExpanded(false)
+          if (selected) selectSession(null)
+          changeView(view === 'settings' && !selected ? 'active' : 'settings')
+        }}
+        mobileOpen={sidebarOpen}
+        onCloseMobile={() => setSidebarOpen(false)}
+      />
 
-      <div className="view-tabs">
-        <button className={`view-tab ${view === 'active' ? 'active' : ''}`} onClick={() => changeView('active')}>
-          Active ({active.length})
+      <div className="app-main">
+      <header className="mobile-bar">
+        <button type="button" className="mobile-bar-btn" onClick={() => setSidebarOpen(true)} aria-label="Open sidebar">
+          <IconMenu size={18} />
+          {needsYou.length > 0 && <span className="mobile-bar-badge">{needsYou.length}</span>}
         </button>
-        <button className={`view-tab ${view === 'collections' ? 'active' : ''}`} onClick={() => { changeView('collections'); if (!projectsData) loadProjects() }}>
-          Collections
+        <span className="mobile-bar-title">
+          {/* An open session names itself in its own header just below. */}
+          {selected ? ''
+            : ({ active: 'Sessions', collections: 'Collections', stats: 'Stats', stacks: 'Stacks', settings: 'Settings' }[view] || 'Quarterdeck')}
+        </span>
+        <button type="button" className="mobile-bar-btn" aria-label="New session"
+                onClick={() => { if (selected) selectSession(null); if (view !== 'active') changeView('active'); setLauncherOpen(true) }}>
+          <IconPlus size={18} />
         </button>
-        <button className={`view-tab ${view === 'stats' ? 'active' : ''}`} onClick={() => { changeView('stats'); if (!stats) loadStats(); if (!allCorrections) fetch('/api/corrections').then(r=>r.json()).then(d=>setAllCorrections(d.corrections||[])).catch(()=>{}) }}>
-          Stats
-        </button>
-        <button className={`view-tab ${view === 'stacks' ? 'active' : ''}`} onClick={() => changeView('stacks')}>
-          Stacks
-        </button>
-      </div>
-      </div>
+      </header>
 
       {error && <div className="error-banner">{error}</div>}
 
@@ -1949,7 +1949,7 @@ export default function App() {
         )
       })()}
 
-      <div className={`main-layout${focusMode ? ' focus-mode' : ''}`}>
+      <div className={`main-layout${focusMode ? ' focus-mode' : ''}${selected && typeof selected === 'object' ? ' has-detail' : ''}`}>
         <div className="grid">
           {view === 'active' && (
             <>
@@ -2715,6 +2715,7 @@ export default function App() {
             </div>
           )
         })()}
+      </div>
       </div>
     </div>
   )

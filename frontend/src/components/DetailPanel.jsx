@@ -129,6 +129,7 @@ import {
   clampPanelWidth, HISTORY_LIMIT, readHistory, writeHistory, loadHistoryFromPrefs,
   parseUserMessage,
 } from '../utils'
+import { IconStar, IconStarFilled, IconExpand, IconCollapse, IconMore, IconClose } from './Icons'
 
 function StackItem({ item, index, count, sessionId, setStack, onDelete, onMove }) {
   const notify = useToast()
@@ -2271,14 +2272,8 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   if (!session) return null
   const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.done
   const title = detail?.title || session.title
-  // The tab strip renders when there is at least one managed sibling to show as
-  // a tab. When the current session is itself one of those tabs, its per-tab ×
-  // (which closes the panel on the last tab) makes the top-right × redundant,
-  // so we hide the latter to avoid two close controls. A non-managed session
-  // (foreign/archived) has no tab of its own, so it keeps the top-right ×.
-  const sessionIsTab = session.control === 'managed' || session.control === 'starting'
-  const hasTabStrip = !!(sessions && sessions.length > 0 && onSelect && sessionIsTab &&
-    sessions.some(s => s.control === 'managed' || s.control === 'starting'))
+  // The app sidebar lists every session, so the per-session tabs are hidden
+  // (shell.css) and the top-right × is the one close control for all sessions.
 
   return (<>
     <div className={`detail-panel ${expanded ? 'detail-expanded' : ''} ${fromWall ? 'detail-from-wall' : ''}`}
@@ -2335,14 +2330,14 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
               <button className={`detail-icon detail-icon-fav${isFav ? ' active' : ''}`}
                       title={isFav ? 'Remove from favourites' : 'Add to favourites'}
                       onClick={() => onToggleFavourite(session)}>
-                {isFav ? '★' : '☆'}
+                {isFav ? <IconStarFilled /> : <IconStar />}
               </button>
             )
           })()}
           {/* Expand/fullscreen — always present */}
           <button className="detail-icon detail-icon-expand" onClick={onToggleExpand}
                   title={expanded ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}>
-            {expanded ? '⤡' : '⤢'}
+            {expanded ? <IconCollapse /> : <IconExpand />}
           </button>
           {/* Items below hidden for foreign/archived sessions — no input possible */}
           {control !== 'foreign' && control !== 'archived' && (<>
@@ -2416,7 +2411,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
             <button className="detail-icon detail-overflow-btn"
                     aria-label="More actions"
                     title="More actions"
-                    onClick={() => setOverflowOpen(v => !v)}>⋯</button>
+                    onClick={() => setOverflowOpen(v => !v)}><IconMore /></button>
             {overflowOpen && (
               <div className="detail-overflow-menu" role="menu" onClick={() => setOverflowOpen(false)}>
                 {/* Single-glyph actions moved here from the toolbar */}
@@ -2462,8 +2457,8 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
             )}
           </div>
           </>)}
-          {!hasTabStrip && (
-            <button className="detail-close" onClick={onClose}>✕</button>
+          {(
+            <button className="detail-close" onClick={onClose} aria-label="Close session" title="Close"><IconClose /></button>
           )}
         </div>
       </div>

@@ -7,6 +7,7 @@ import { useSessions } from '../state/SessionsContext'
 import { timeAgo, showPath, STATUS_CONFIG } from '../utils'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import { PasteAttachments } from './PasteAttachments'
+import { IconSend } from './Icons'
 
 const QC_HISTORY_KEY = 'quick-create-history'
 const QC_HISTORY_LIMIT = 50
@@ -229,7 +230,8 @@ function QuickCreate({ onDispatch, suggestion, sessions }) {
           className="qc-send"
           disabled={!task.trim()}
           title="Launch (Enter)"
-        >▶</button>
+          aria-label="Launch"
+        ><IconSend size={16} /></button>
       </form>
 
       {/* Recent tasks dropdown */}

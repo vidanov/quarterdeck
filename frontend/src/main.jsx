@@ -6,6 +6,7 @@ import { ConfirmProvider } from './state/ConfirmContext.jsx'
 import { SessionsProvider } from './state/SessionsContext.jsx'
 import { ApprovalsProvider } from './state/ApprovalsContext.jsx'
 import './App.css'
+import './shell.css'
 
 // Dev mode token bootstrap.
 // In the packaged app, app.py patches window.fetch to inject X-Local-Token.
