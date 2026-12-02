@@ -4626,7 +4626,7 @@ body.resizing .detail-resize::after { background: var(--accent); }
   .card-title { display: none; }          /* hide folder path — noise on mobile */
   .card-why { display: none; }            /* hide stall reason text */
   .card-subagents { display: none; }      /* hide sub-agent count */
-  .card-stalled { font-size: 12px; }
+  .card-stalled-note { font-size: 12px; }
   .card-last { font-size: 13px; -webkit-line-clamp: 2; }
   .card-hint { font-size: 13px; }
   /* Action buttons always visible (not just on hover) */
@@ -5650,7 +5650,7 @@ body.resizing .detail-resize::after { background: var(--accent); }
 
 /* ── New session card elements ──────────────────────────────────────────── */
 .card-summary { font-size: 11px; color: var(--text-dim); padding: 2px 0; line-height: 1.4; }
-.card-stalled { font-size: 11px; color: var(--yellow); font-weight: 600; padding: 2px 0; }
+.card-stalled-note { font-size: 11.5px; color: var(--yellow); font-weight: 500; padding: 2px 0; }
 .list-stalled { color: var(--yellow); font-size: 12px; }
 /* Stalled wall tile overrides the breathing green — amber static border */
 .wall-tile-live.wall-tile-stalled {

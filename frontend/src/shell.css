@@ -878,3 +878,83 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 }
 .list-sort-btn:hover { background: var(--hover); color: var(--text-strong); }
 .list-sort-btn.active { background: var(--surface); border-color: var(--border); color: var(--text-strong); box-shadow: var(--shadow-sm); }
+
+/* ── Attention first ──────────────────────────────────────────────────── */
+/* Sidebar: the Needs you block is the first thing in the list, always
+   present. Calm when empty, an amber field when something waits. */
+.sb-needs {
+  margin: 10px 0 4px;
+  padding: 2px 4px 6px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+}
+.sb-needs .sb-group-head { padding-top: 8px; }
+.sb-needs:not(.sb-needs-on) .sb-group-needs { color: var(--text-dim); }
+.sb-needs-on {
+  background: var(--yellow-bg);
+  border-color: color-mix(in srgb, var(--yellow) 28%, transparent);
+}
+.sb-needs-on .sb-row { color: var(--text-strong); font-weight: 500; }
+.sb-needs-on .sb-row:hover { background: color-mix(in srgb, var(--yellow) 10%, transparent); }
+.sb-needs-on .sb-row-on { background: color-mix(in srgb, var(--yellow) 16%, transparent); }
+.sb-needs-on .sb-row-time { color: var(--yellow); font-weight: 550; }
+.sb-needs-calm { font-size: 12.5px; color: var(--text-dim); padding: 0 8px 2px; margin: 0; }
+.sb-dot-stalled { background: var(--yellow); opacity: 1; box-shadow: 0 0 0 3px var(--yellow-bg); border-radius: 2px; }
+
+/* Finished list: sort right in its header. */
+.sb-group-sortable { align-items: center; }
+.sb-count { font-weight: 400; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.sb-sort { display: inline-flex; gap: 1px; }
+.sb-sort-btn {
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--text-dim);
+  padding: 1px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.sb-sort-btn:hover { background: var(--hover); color: var(--text-strong); }
+.sb-sort-on { background: var(--selected); color: var(--text-strong); font-weight: 550; }
+.sb-folder {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 8px 8px 2px 24px;
+}
+
+/* Home: what needs the user sits above the prompt box. */
+.main-layout > .grid > .section-head-needs { order: -3; margin-top: 4px; }
+.main-layout > .grid > .cards-needs { order: -2; margin-bottom: 8px; }
+.section-head-needs .section-title { color: var(--yellow); }
+.section-head-needs .section-title::before {
+  content: '';
+  display: inline-block;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: var(--yellow);
+  box-shadow: 0 0 0 3px var(--yellow-bg);
+  margin-right: 8px;
+  vertical-align: 1px;
+}
+
+/* A maximised session covers the sidebar; the floating strip is then the
+   only way another waiting session can interrupt, so show it there only. */
+.main-layout.has-detail:has(.detail-expanded) > .attention-bar {
+  display: flex;
+  z-index: 130;
+  left: 24px;
+  right: auto;
+  bottom: 24px;
+  border-color: color-mix(in srgb, var(--yellow) 35%, var(--border));
+  box-shadow: var(--shadow-lg);
+}
+.main-layout:not(.has-detail) > .attention-bar { display: none; }
+@media (max-width: 768px) {
+  .main-layout.has-detail:has(.detail-expanded) > .attention-bar { display: none; }
+}
+.section-chevron { display: inline-flex; align-items: center; color: var(--text-dim); }
+/* Card titles are names, not code: UI sans like the sidebar rows. */
+.card .card-warp-name { font-family: var(--font-ui); font-weight: 600; letter-spacing: -0.005em; }

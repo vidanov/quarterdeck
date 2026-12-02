@@ -6,6 +6,18 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Needs you first: stalled sessions surface, sidebar sorts
+
+**Why**: the user's review of the new layout: Claude's own sidebar has no place that shows what waits on you and no way to order by recency. Quarterdeck keeps its Needs you / Working / Finished grouping and puts Needs you where the eye lands first.
+
+**Stalled sessions were invisible** (`App.jsx`): the active filter accepted only `thinking`, `running`, `awaiting-approval`, `idle` and `starting`. A session whose agent link dropped reports `status: 'stalled'` (`pane_status` in `backend/api.py`), so it vanished from every view, and the ⚡ reanimate button on its card was unreachable. `stalled` is now in the filter.
+
+**Attention** (`state/attention.js`): `status: 'stalled'` needs you ("Link lost", rank 3). A thinking or running session with the backend's `stalled` flag (no transcript growth past `stall-minutes`) needs you too ("No output", rank 4). Neither badges the Dock; that stays for approvals and errors. Tests in `attention.test.js`.
+
+**Sidebar** (`Sidebar.jsx`, `shell.css`): Needs you is always the first group, an amber block when something waits and a quiet "Nothing is waiting on you." when not. Each row shows the action (Blocked, Link lost, No output) instead of a time. Finished sorts by Recent (default), Folder or Status from the group header, shared with the home list (`review-sort`); sorted by folder, rows get folder subheads.
+
+**Home** (`App.jsx`, `shell.css`, `SessionGrid.jsx`): Needs you cards sit above the prompt box. Their action label is amber. The "⚠ stalled" badge shared the `.card-stalled` class with the stalled card, so it picked up a dashed border; it is now `.card-stalled-note` ("No output for a while"). Card titles use the UI sans instead of monospace. The Working chevron is an SVG icon. With a session maximised, the attention bar floats bottom-left so waiting sessions stay in view.
+
 ### New Claude-style interface: sidebar, centred transcript, floating composer
 
 **Why**: the old layout was a dashboard: a header of stat pills and Snapshot/+/gear buttons, view tabs, a wide session grid and a narrow detail panel on the right. Reading a transcript meant a 480px column, and the user asked for a look closer to the Claude apps. Three mockups were shown; the user chose "Quarterdeck green" (Claude layout, cool stone neutrals, the app's green accent).

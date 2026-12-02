@@ -32,6 +32,16 @@ export function attentionOf(session, held = false, stableAwaitingIds = null) {
   if (status === 'error') {
     return { needs: true, rank: 2, action: 'Blocked' }
   }
+  // Link dropped: nothing typed reaches the agent until the user reanimates
+  // it, so it waits on the user like a blocker. No Dock badge (see below).
+  if (status === 'stalled') {
+    return { needs: true, rank: 3, action: 'Link lost' }
+  }
+  // Still "working" but silent past the stall limit (Settings, stall-minutes):
+  // likely stuck, so it asks for a look. Ranked below real blockers.
+  if (session.stalled && (status === 'thinking' || status === 'running')) {
+    return { needs: true, rank: 4, action: 'No output' }
+  }
   if (status === 'idle') {
     return control === 'managed'
       ? { needs: false, reviewed: true, rank: 10, action: 'Done' }

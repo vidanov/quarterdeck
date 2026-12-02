@@ -254,7 +254,7 @@ function SessionCard({ session, onClick, onOpenFull, isSelected, onKill, onResta
             answers the question the grid is being read to answer. The raw
             status label stays as the tooltip. STATUS_CONFIG is the source of
             truth for both canonical and decorated labels. */}
-        <span className="card-status" style={{ color: cfg.color }}
+        <span className="card-status" style={{ color: attention?.needs && session.status !== 'error' ? 'var(--yellow)' : cfg.color }}
               title={cfg.label.replace(/^\W+\s*/, '')}>
           {attention ? attention.action : (cfg.canonical || cfg.label)}
         </span>
@@ -384,7 +384,7 @@ function SessionCard({ session, onClick, onOpenFull, isSelected, onKill, onResta
       )}
       {/* Stall warning — session is thinking/running but JSONL hasn't grown */}
       {session.stalled && (
-        <div className="card-stalled" title="No output for an extended period">⚠ stalled</div>
+        <div className="card-stalled-note" title="No output for longer than the stall limit in Settings">No output for a while</div>
       )}
       {/* AI-generated one-line summary — shown for managed idle/done sessions
           (concierge ran after the last stop event) and for attention sessions. */}

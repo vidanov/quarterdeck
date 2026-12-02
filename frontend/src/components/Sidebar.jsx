@@ -16,11 +16,12 @@ const NAV = [
 ]
 
 const RECENT_LIMIT = 30
+const SORTS = [['age', 'Recent'], ['cwd', 'Folder'], ['status', 'Status']]
 
 function Row({ s, a, kind, selected, onSelect }) {
   const starting = s.control === 'starting'
   const dot = kind === 'needs'
-    ? (s.status === 'error' ? 'sb-dot-error' : 'sb-dot-wait')
+    ? (s.status === 'error' ? 'sb-dot-error' : s.status === 'stalled' ? 'sb-dot-stalled' : 'sb-dot-wait')
     : kind === 'working' ? 'sb-dot-run' : ''
   return (
     <button type="button"
@@ -40,7 +41,7 @@ export default function Sidebar({
   view, onNav, activeCount, needsYou, working, review,
   selectedId, onSelect, onNew, launcherOpen,
   onSnapshot, scanning, profileSlot, onSettings, settingsOn,
-  mobileOpen, onCloseMobile,
+  mobileOpen, onCloseMobile, reviewSort, onSort,
 }) {
   const [showAll, setShowAll] = useState(false)
   const recent = showAll ? review : review.slice(0, RECENT_LIMIT)
@@ -78,14 +79,15 @@ export default function Sidebar({
         </nav>
 
         <div className="sb-list">
-          {needsYou.length > 0 && (
-            <section className="sb-group">
-              <h2 className="sb-group-head sb-group-needs"><span>Needs you</span><span>{needsYou.length}</span></h2>
-              {needsYou.map(({ s, a }) => (
-                <Row key={s.id} s={s} a={a} kind="needs" selected={selectedId === s.id} onSelect={pick} />
-              ))}
-            </section>
-          )}
+          {/* Always first and always present, so the eye has one fixed place
+              to check: empty, it says so; full, it is the loudest thing here. */}
+          <section className={`sb-group sb-needs ${needsYou.length ? 'sb-needs-on' : ''}`} aria-label="Needs you">
+            <h2 className="sb-group-head sb-group-needs"><span>Needs you</span>{needsYou.length > 0 && <span>{needsYou.length}</span>}</h2>
+            {needsYou.length === 0 && <p className="sb-needs-calm">Nothing is waiting on you.</p>}
+            {needsYou.map(({ s, a }) => (
+              <Row key={s.id} s={s} a={a} kind="needs" selected={selectedId === s.id} onSelect={pick} />
+            ))}
+          </section>
           {working.length > 0 && (
             <section className="sb-group">
               <h2 className="sb-group-head"><span>Working</span><span>{working.length}</span></h2>
@@ -96,10 +98,33 @@ export default function Sidebar({
           )}
           {review.length > 0 && (
             <section className="sb-group">
-              <h2 className="sb-group-head"><span>Recent</span><span>{review.length}</span></h2>
-              {recent.map(({ s, a }) => (
-                <Row key={s.id} s={s} a={a} kind="review" selected={selectedId === s.id} onSelect={pick} />
-              ))}
+              <h2 className="sb-group-head sb-group-sortable">
+                <span>Finished <span className="sb-count">{review.length}</span></span>
+                {onSort && (
+                  <span className="sb-sort" role="group" aria-label="Sort finished sessions">
+                    {SORTS.map(([key, label]) => (
+                      <button type="button" key={key}
+                              className={`sb-sort-btn ${reviewSort?.key === key ? 'sb-sort-on' : ''}`}
+                              aria-pressed={reviewSort?.key === key}
+                              title={`Sort by ${label.toLowerCase()}${reviewSort?.key === key ? ' (click to reverse)' : ''}`}
+                              onClick={() => onSort(key)}>
+                        {label}{reviewSort?.key === key ? (reviewSort.dir === 1 ? ' ↑' : ' ↓') : ''}
+                      </button>
+                    ))}
+                  </span>
+                )}
+              </h2>
+              {recent.map(({ s, a }, i) => {
+                // Sorted by folder: a small label wherever the folder changes.
+                const folder = s.folder || (s.cwd || '').split('/').pop() || '~'
+                const prev = i > 0 ? (recent[i - 1].s.folder || (recent[i - 1].s.cwd || '').split('/').pop() || '~') : null
+                return (
+                  <div key={s.id} className="sb-row-wrap">
+                    {reviewSort?.key === 'cwd' && folder !== prev && <div className="sb-folder">{folder}</div>}
+                    <Row s={s} a={a} kind="review" selected={selectedId === s.id} onSelect={pick} />
+                  </div>
+                )
+              })}
               {review.length > RECENT_LIMIT && (
                 <button type="button" className="sb-more" onClick={() => setShowAll(v => !v)}>
                   {showAll ? 'Show fewer' : `Show all ${review.length}`}
@@ -107,7 +132,7 @@ export default function Sidebar({
               )}
             </section>
           )}
-          {needsYou.length + working.length + review.length === 0 && (
+          {working.length + review.length === 0 && needsYou.length === 0 && (
             <p className="sb-empty">No sessions yet. Start one with New session.</p>
           )}
         </div>

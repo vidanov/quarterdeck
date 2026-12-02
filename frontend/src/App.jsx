@@ -47,7 +47,7 @@ import CollectionsPanel from './components/CollectionsPanel'
 import { CardReply, SessionCard, AttentionBar, sortRows, useRowKeys } from './components/SessionGrid'
 import StacksView from './components/StacksView'
 import Sidebar from './components/Sidebar'
-import { IconMenu, IconPlus } from './components/Icons'
+import { IconMenu, IconPlus, IconChevronDown, IconChevronRight } from './components/Icons'
 import { QuickCreate, CommandBar, PaletteBar, NewSessionLauncher, OrganizePanel } from './components/Launcher'
 import Markdown from './components/Markdown'
 import { PasteAttachments, PasteTileCompact } from './components/PasteAttachments'
@@ -1627,7 +1627,8 @@ export default function App() {
   }
 
   const active = sessions.filter(s => {
-    if (!['thinking', 'running', 'awaiting-approval', 'idle', 'starting'].includes(s.status)) return false
+    // 'stalled' (link lost) stays: it waits on the user to reanimate it.
+    if (!['thinking', 'running', 'awaiting-approval', 'stalled', 'idle', 'starting'].includes(s.status)) return false
     // Hide machine-owned workers unless showHidden is on. Defaults: if
     // visible is undefined (old server), treat as true for safety.
     if (s.visible === false && !showHidden) return false
@@ -1828,6 +1829,8 @@ export default function App() {
         }}
         mobileOpen={sidebarOpen}
         onCloseMobile={() => setSidebarOpen(false)}
+        reviewSort={reviewSort}
+        onSort={toggleReviewSort}
       />
 
       <div className="app-main">
@@ -2090,7 +2093,7 @@ export default function App() {
                   {needsYou.length > 0 && (
                     <>
                       {!focusMode && (
-                        <div className="section-head">
+                        <div className="section-head section-head-needs">
                           <span className="section-title">Needs you</span>
                           <span className="section-count">{needsYou.length}</span>
                         </div>
@@ -2107,7 +2110,7 @@ export default function App() {
                           ))}
                         </ul>
                       ) : (
-                        <div className="cards">
+                        <div className="cards cards-needs">
                           {needsYou.map(({ s, a }) => <SessionCard key={s.id} session={s} attention={a} onClick={selectSession} onOpenFull={openFull} isSelected={selected?.id === s.id} onKill={handleKillSession} onRestart={handleRestartSession} onCancelPending={handleCancelPending} onTakeover={handleTakeover} onAck={handleAckSession} notified={notifiedIds.has(s.id)} acked={ackedIds.has(s.id)} ending={killing.has(s.id)} held={heldBySession.get(s.id)} onRespondApproval={respondApproval} onRespondPrompt={respondPrompt} onSendText={sendToSession} onCorrect={handleCorrectSession} isFavourite={s.is_favourite} />)}
                         </div>
                       )}
@@ -2120,7 +2123,7 @@ export default function App() {
                               title={showWorking ? 'Collapse' : 'Show what is running'}>
                         <span className="section-title">Working</span>
                         <span className="section-count">{working.length}</span>
-                        <span className="section-chevron">{showWorking ? '▾' : '▸'}</span>
+                        <span className="section-chevron" aria-hidden="true">{showWorking ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}</span>
                       </button>
                       {showWorking && (
                         <ul className="working-list">

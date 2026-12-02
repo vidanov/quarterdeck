@@ -25,3 +25,26 @@ test('only stable approvals and errors count, then clear when resolved', () => {
   assert.equal(dockBadgeCount(partitionByAttention(resolved).needsYou), 0)
   assert.equal(dockBadgeCount([]), 0)
 })
+
+test('a stalled session needs you but does not badge the Dock', () => {
+  const { needsYou, working } = partitionByAttention([
+    { id: 'lost', status: 'stalled', control: 'managed' },
+    { id: 'busy', status: 'thinking', control: 'managed' },
+  ])
+  assert.deepEqual(needsYou.map(x => x.s.id), ['lost'])
+  assert.equal(needsYou[0].a.action, 'Link lost')
+  assert.deepEqual(working.map(x => x.s.id), ['busy'])
+  assert.equal(dockBadgeCount(needsYou), 0)
+})
+
+test('a working session silent past the stall limit needs you, below blockers', () => {
+  const { needsYou, working } = partitionByAttention([
+    { id: 'quiet', status: 'thinking', stalled: true },
+    { id: 'blocked', status: 'awaiting-approval' },
+    { id: 'busy', status: 'running', stalled: false },
+  ])
+  assert.deepEqual(needsYou.map(x => x.s.id), ['blocked', 'quiet'])
+  assert.equal(needsYou[1].a.action, 'No output')
+  assert.deepEqual(working.map(x => x.s.id), ['busy'])
+  assert.equal(dockBadgeCount(needsYou), 1)
+})
