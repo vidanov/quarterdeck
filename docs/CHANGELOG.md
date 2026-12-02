@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-01
 
+### Resume works for V3 sessions
+
+**Root cause fixed**: `tmux.spawn` passed the dispatch default `--agent-engine v2` to every spawn, resumes included. kiro-cli 3.8 refuses to continue a V3 (`sess_*`) conversation under v2 ("ensure-session: KAS source -> V2 target not supported"), so the pane died after five seconds and the session stayed "Done".
+
+**backend/tmux_manager.py**: a resume of a `sess_*` id always runs `--agent-engine v3`. The dispatch default still applies to new chats and to V1 resumes.
+
 ### A slow first launch no longer quits the app
 
 **Root cause fixed**: `app.py` waited 10 s for the backend and then exited with "backend did not come up". The first launch after an install took longer on a loaded machine, so the app quit and had to be opened again.

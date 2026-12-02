@@ -892,6 +892,12 @@ def spawn(
         argv += ["--effort", effort]
     if agent:
         argv += ["--agent", agent]
+    # The engine that wrote a session is the only one that can continue it:
+    # kiro-cli refuses a v3 (`sess_*`) conversation under v2 with "KAS source
+    # -> V2 target not supported" and the pane dies at once. The dispatch
+    # default engine is for new chats.
+    if resume_id and resume_id.startswith("sess_"):
+        engine = "v3"
     if engine and engine in ("v1", "v2", "v3"):
         argv += ["--agent-engine", engine]
     if resume_id:

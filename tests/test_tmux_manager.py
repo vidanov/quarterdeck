@@ -672,3 +672,29 @@ class TestIdleReaper:
              patch.object(tm, "kill") as kill:
             assert tm.reap_idle_sessions(idle=0, dry_run=False)["disabled"] is True
         kill.assert_not_called()
+
+
+class TestResumeEngine:
+    """A conversation continues only under the engine that wrote it."""
+
+    def _argv(self, tmp_path, resume_id, engine):
+        calls = []
+        with patch.object(tm, "MANAGED_FILE", tmp_path / "m.json"), \
+             patch.object(tm, "list_tmux_sessions", return_value=[]), \
+             patch.object(tm, "tmux_available", return_value=True), \
+             patch.object(tm, "PRE_SPAWN_HOOKS", []), \
+             patch.object(tm, "pane_pid", return_value=123), \
+             patch.object(tm, "_tmux", side_effect=lambda *a, **k: calls.append(a) or ""):
+            r = tm.spawn(str(tmp_path), resume_id=resume_id, engine=engine)
+        assert r["ok"], r
+        return next(a for a in calls if a[0] == "new-session")
+
+    def test_v3_session_resumes_under_v3_despite_a_v2_default(self, tmp_path):
+        argv = self._argv(tmp_path, "sess_62d69b6e-e931-4843-a625-6471e9ef3342", "v2")
+        i = argv.index("--agent-engine")
+        assert argv[i + 1] == "v3"
+
+    def test_v1_session_keeps_the_requested_engine(self, tmp_path):
+        argv = self._argv(tmp_path, "1f16cee7-612f-4944-9a31-f664553b5e94", "v2")
+        i = argv.index("--agent-engine")
+        assert argv[i + 1] == "v2"
