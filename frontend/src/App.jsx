@@ -602,7 +602,7 @@ export default function App() {
 
   // Transcript text size (Settings → Appearance). Named steps map to px and
   // drive the --chat-font-size CSS variable; chat text scales from it in em.
-  const CHAT_FONT_PX = { small: 12, medium: 13, large: 15, xlarge: 17 }
+  const CHAT_FONT_PX = { small: 14, medium: 16, large: 17.5, xlarge: 19 }
   const [chatFontSize, setChatFontSizeState] = useState(
     () => localStorage.getItem('chat-font-size') || 'medium')
   useEffect(() => {

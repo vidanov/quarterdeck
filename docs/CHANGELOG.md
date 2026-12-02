@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Stats opens at once; bigger text
+
+**Stats** (`backend/api.py`): `/api/stats` parsed all 5199 V1 session json files (65 MB) and the 100 newest transcripts on every request: 11-12 s per call, while it held the GIL. It now reads session metadata from the archive index (re-read only when a file's mtime or size changes) and caches per-transcript message and tool counts the same way: about 1 s warm in isolation, 2-5 s inside the running server. The route answers from the last result for the same period; a result older than 60 s is refreshed in a background thread, so the next visit shows it. A cache hit takes about 0.2 s. The 45 s launch warm-up computes the All Time figures, so a cold start (about 25 s) does not land on the user. Tests: `TestStats`.
+
+**Text size** (`App.jsx`, `App.css`, `shell.css`): chat presets S/M/L/XL are 14/16/17.5/19 px (were 12/13/15/17); Claude uses about 16 px for chat. Sidebar rows and nav items 14.5 px (were 13.5), group headings 12.5 px, body 15 px.
+
 ### Recent sessions in the chosen folder, back; credits survive deleted sessions
 
 **Recent in folder** (`Launcher.jsx`, `api/collections.js`, `App.jsx`, `App.css`, `shell.css`, `backend/api.py`): ported from `2f990d3` on `claude/recent-sessions-folder-search-5e50a8`, which never reached this branch or main. A clock button beside the folder chip in the composer (and "Recent" in the full launcher) lists the sessions under that folder and its subfolders: running ones from the live list, then ended ones from the archive, with a filter over title, path and content. A row opens the session; an ended row has ▶ to resume it. `/api/archive` takes `cwd`; the filter matches the folder itself or a path below it, never a sibling that shares the prefix. The index is now keyed by mtime and size. Tests: `TestArchiveFolderFilter` (from that commit). The same branch also has a mic dictation button (`0f93508`, `34d2a87`), not ported.

@@ -191,6 +191,11 @@ async def lifespan(_app: FastAPI):
             get_usage()
         except Exception:
             pass
+        # Stats reads the same index plus the 100 newest transcripts.
+        try:
+            get_stats()
+        except Exception:
+            pass
     threading.Thread(target=_warm_archive_index, daemon=True, name="archive-warmup").start()
     threading.Thread(target=_warm_projects_cache, daemon=True, name="projects-warmup").start()
     threading.Thread(target=_sessions_bg_refresh, daemon=True, name="sessions-bg-refresh").start()
@@ -9121,8 +9126,81 @@ def start_collection(collection_id: str):
 
 # --- Archive search ---
 # --- Stats ---
+_stats_jsonl_lock = threading.Lock()
+_stats_jsonl_cache: dict[str, dict] = {}
+
+
+def _stats_jsonl_counts(path: Path, mtime: float, size: int) -> dict:
+    """Assistant messages and tool uses in one transcript, cached by mtime and size."""
+    key = str(path)
+    with _stats_jsonl_lock:
+        hit = _stats_jsonl_cache.get(key)
+        if hit and hit["mtime"] == mtime and hit["size"] == size:
+            return hit
+    messages = 0
+    tools: dict[str, int] = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                if '"AssistantMessage"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if entry.get("kind") != "AssistantMessage":
+                    continue
+                messages += 1
+                for block in entry.get("data", {}).get("content", []):
+                    if isinstance(block, dict) and block.get("kind") == "toolUse":
+                        name = block.get("data", {}).get("name", "")
+                        tools[name] = tools.get(name, 0) + 1
+    except OSError:
+        pass
+    result = {"mtime": mtime, "size": size, "messages": messages, "tools": tools}
+    with _stats_jsonl_lock:
+        _stats_jsonl_cache[key] = result
+    return result
+
+
+_stats_results: dict[tuple, dict] = {}
+_stats_results_lock = threading.Lock()
+_stats_refreshing: set[tuple] = set()
+STATS_MAX_AGE = 60
+
+
 @app.get("/api/stats")
 def get_stats(period: str = "all", date_from: str = "", date_to: str = ""):
+    """Session statistics. Answers from the last result for these arguments;
+    one older than STATS_MAX_AGE is refreshed in the background, so the page
+    opens at once and shows fresh figures on its next visit. Computing takes
+    1-3 s warm and about 25 s on a cold archive index."""
+    key = (period, date_from, date_to)
+    with _stats_results_lock:
+        hit = _stats_results.get(key)
+        stale = hit is not None and time.time() - hit["ts"] > STATS_MAX_AGE
+        start = stale and key not in _stats_refreshing
+        if start:
+            _stats_refreshing.add(key)
+    if hit is None:
+        return _stats_refresh(key)
+    if start:
+        threading.Thread(target=_stats_refresh, args=(key,), daemon=True, name="stats-refresh").start()
+    return hit["data"]
+
+
+def _stats_refresh(key: tuple) -> dict:
+    try:
+        data = _compute_stats(*key)
+        with _stats_results_lock:
+            _stats_results[key] = {"data": data, "ts": time.time()}
+        return data
+    finally:
+        with _stats_results_lock:
+            _stats_refreshing.discard(key)
+
+
+def _compute_stats(period: str = "all", date_from: str = "", date_to: str = ""):
     """Compute session statistics from all session files."""
     from collections import Counter
     from datetime import datetime, timedelta, timezone
@@ -9151,7 +9229,6 @@ def get_stats(period: str = "all", date_from: str = "", date_to: str = ""):
     if not SESSIONS_DIR.exists():
         return {"total_sessions": 0}
 
-    json_files = list(SESSIONS_DIR.glob("*.json"))
     total = 0
     home = str(Path.home())
 
@@ -9180,14 +9257,24 @@ def get_stats(period: str = "all", date_from: str = "", date_to: str = ""):
             return Path(cwd).name, cwd
         return None, None
 
-    for jf in json_files:
+    # Metadata comes from the archive index, which re-reads a session file only
+    # when its mtime or size changed. Reading all 5000+ files took about 4 s.
+    names = _load_names()
+    entries = {e["id"]: e for e in _archive_snapshot() if e.get("format") == "v1"}
+    jsonl_sizes = {}
+    for f in SESSIONS_DIR.glob("*.jsonl"):
         try:
-            meta = json.loads(jf.read_text())
-            cwd = meta.get("cwd") or ""
-            created = meta.get("created_at") or ""
-            updated = meta.get("updated_at") or ""
-            title = clean_title(meta_title(meta) or "Untitled", jf.stem) or "Untitled"
-            session_id = jf.stem
+            st = f.stat()
+        except OSError:
+            continue
+        jsonl_sizes[f.stem] = (st.st_mtime, st.st_size)
+
+    for session_id, e in entries.items():
+        try:
+            cwd = e["cwd"]
+            created = e["created_at"] or ""
+            updated = e["updated_at"] or ""
+            title = names.get(session_id) or e["title"] or "Untitled"
 
             # Date range filter
             if range_start or range_end:
@@ -9231,8 +9318,7 @@ def get_stats(period: str = "all", date_from: str = "", date_to: str = ""):
                     pass
 
             # Detect empty sessions (no jsonl or tiny jsonl)
-            jsonl_path = SESSIONS_DIR / f"{session_id}.jsonl"
-            if not jsonl_path.exists() or jsonl_path.stat().st_size < 100:
+            if jsonl_sizes.get(session_id, (0, 0))[1] < 100:
                 empty_sessions.append({"id": session_id, "title": title[:60], "cwd": cwd, "cwd_display": shorten_path(cwd), "created_at": created[:10] if created else ""})
         except:
             continue
@@ -9243,17 +9329,16 @@ def get_stats(period: str = "all", date_from: str = "", date_to: str = ""):
 
     # Count messages per project from JSONL files
     monthly_messages = Counter()
-    jsonl_files = sorted(SESSIONS_DIR.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:100]
-    for jf in jsonl_files:
+    recent = sorted(jsonl_sizes.items(), key=lambda kv: kv[1][0], reverse=True)[:100]
+    for session_id, (mtime, size) in recent:
         try:
-            if jf.stat().st_size > 2_000_000:
+            if size > 2_000_000:
                 continue
-            session_id = jf.stem
-            meta = read_metadata(session_id)
-            if not meta:
+            e = entries.get(session_id)
+            if not e:
                 continue
-            cwd = meta.get("cwd", "") or ""
-            created = meta.get("created_at", "") or ""
+            cwd = e["cwd"]
+            created = e["created_at"] or ""
 
             # Apply same date filter to message counting
             if range_start or range_end:
@@ -9270,23 +9355,10 @@ def get_stats(period: str = "all", date_from: str = "", date_to: str = ""):
 
             session_month = created[:7] if created else ""
             proj_name, _ = extract_project(cwd)
-            msg_in_session = 0
-            user_msg_in_session = 0
-            with open(jf) as f:
-                for line in f:
-                    try:
-                        entry = json.loads(line)
-                        kind = entry.get("kind", "")
-                        if kind == "AssistantMessage":
-                            message_count += 1
-                            msg_in_session += 1
-                            for block in entry.get("data", {}).get("content", []):
-                                if isinstance(block, dict) and block.get("kind") == "toolUse":
-                                    tools[block.get("data", {}).get("name", "")] += 1
-                        elif kind == "Prompt":
-                            user_msg_in_session += 1
-                    except:
-                        continue
+            counts = _stats_jsonl_counts(SESSIONS_DIR / f"{session_id}.jsonl", mtime, size)
+            msg_in_session = counts["messages"]
+            message_count += msg_in_session
+            tools.update(counts["tools"])
             if proj_name:
                 projects_messages[proj_name] += msg_in_session
             if session_month:

@@ -2276,3 +2276,56 @@ class TestScriptsAPI:
 from backend import api as _api
 
 
+
+
+class TestStats:
+    """GET /api/stats — counts from the archive index, answered from cache."""
+
+    def _setup(self, d):
+        sid = "c1000000-0000-0000-0000-000000000001"
+        (d / f"{sid}.json").write_text(json.dumps({
+            "session_id": sid, "title": "one", "cwd": "/work/PROJECTS/demo",
+            "created_at": "2026-01-02T10:00:00Z", "updated_at": "2026-01-02T10:30:00Z",
+        }))
+        lines = [{"kind": "Prompt", "data": {}}]
+        lines += [{"kind": "AssistantMessage", "data": {"content": [
+            {"kind": "toolUse", "data": {"name": "shell"}}]}} for _ in range(3)]
+        (d / f"{sid}.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n" + "x" * 100)
+        return sid
+
+    def _ctx(self, d):
+        api._archive_index.clear()
+        api._stats_results.clear()
+        api._stats_jsonl_cache.clear()
+        return (patch.object(api, "SESSIONS_DIR", d),
+                patch.object(api.v3mod, "all_v3_sessions", return_value=[]))
+
+    def test_counts_sessions_messages_and_tools(self, tmp_path):
+        self._setup(tmp_path)
+        a, b = self._ctx(tmp_path)
+        with a, b:
+            r = api.get_stats()
+        assert r["total_sessions"] == 1
+        assert r["messages_sampled"] == 3
+        assert r["top_tools"] == [("shell", 3)]
+        assert r["avg_duration_min"] == 30.0
+        assert r["top_projects"][0]["name"] == "demo"
+
+    def test_answers_from_cache_and_refreshes_when_stale(self, tmp_path):
+        sid = self._setup(tmp_path)
+        a, b = self._ctx(tmp_path)
+        with a, b:
+            assert api.get_stats()["total_sessions"] == 1
+            (tmp_path / f"{sid.replace('1', '2', 1)}.json").write_text(json.dumps({
+                "session_id": "x", "title": "two", "cwd": "/w",
+                "created_at": "2026-01-03T10:00:00Z", "updated_at": "2026-01-03T10:00:00Z"}))
+            # Fresh cache: the new session is not counted yet.
+            assert api.get_stats()["total_sessions"] == 1
+            api._stats_results[("all", "", "")]["ts"] -= api.STATS_MAX_AGE + 1
+            # Stale: still the old answer now, refreshed in the background.
+            assert api.get_stats()["total_sessions"] == 1
+            for _ in range(50):
+                if api._stats_results[("all", "", "")]["data"]["total_sessions"] == 2:
+                    break
+                time.sleep(0.05)
+            assert api.get_stats()["total_sessions"] == 2

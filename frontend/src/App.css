@@ -44,7 +44,7 @@
   --radius-lg: 14px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   font-size: 16px;
-  --chat-font-size: 14px;
+  --chat-font-size: 16px;
 }
 
 @media (prefers-color-scheme: light) {

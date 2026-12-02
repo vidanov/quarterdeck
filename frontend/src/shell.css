@@ -5,7 +5,7 @@
    from the tokens at the top of App.css.                                     */
 
 html, body { background: var(--bg); }
-body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased; }
+body { color: var(--text); font-size: 15px; -webkit-font-smoothing: antialiased; }
 ::selection { background: var(--accent-bg); color: var(--text-strong); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
@@ -97,7 +97,7 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   border-radius: 8px;
   background: none;
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14.5px;
   color: var(--text);
   cursor: pointer;
   text-align: left;
@@ -106,7 +106,7 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 .sb-nav-item:hover { background: var(--hover); }
 .sb-nav-on { background: var(--selected); color: var(--text-strong); font-weight: 550; }
 .sb-nav-on svg { color: var(--text-strong); }
-.sb-nav-count { margin-left: auto; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; font-weight: 400; }
+.sb-nav-count { margin-left: auto; font-size: 12.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; font-weight: 400; }
 
 .sb-list {
   flex: 1;
@@ -119,7 +119,7 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 .sb-group-head {
   display: flex;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 550;
   color: var(--text-dim);
   padding: 14px 8px 5px;
@@ -138,7 +138,7 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   border-radius: 8px;
   background: none;
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14.5px;
   color: var(--text);
   cursor: pointer;
   text-align: left;
@@ -155,7 +155,7 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }

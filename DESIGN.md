@@ -40,7 +40,7 @@ Older names (`--gray-bg`, `--accent-bg`, `--yellow-bg`, `--red-bg`, `--on-accent
 
 - UI: system sans (`--font-ui`, SF Pro on macOS). One family for labels, body and data.
 - Code, paths, tool names: `--font-mono` (SF Mono). Session names, card titles included, use the UI sans.
-- Sizes: body 14px, sidebar rows 13.5px, meta 11.5-12.5px, session title 15.5px, Settings heading 22px. Chat text follows the user's S/M/L/XL setting through `--chat-font-size`.
+- Sizes: body 15px, sidebar rows and nav 14.5px, group headings 12.5px, meta 12-12.5px, session title 15.5px, Settings heading 22px. Chat text follows the user's S/M/L/XL setting (14/16/17.5/19px) through `--chat-font-size`.
 
 ## Shape and depth
 
