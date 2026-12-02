@@ -4,8 +4,8 @@ Quarterdeck's interface since 2026-12-02: a Claude-style workspace in Quarterdec
 
 ## Layout
 
-- Top-left toolbar, fixed: Hide/Show sidebar (⌘\\), Back (⌘[), Forward (⌘]). Same spot with the sidebar shown or hidden. The logo and wordmark sit on their own row below it, aligned with the nav icons. Hidden on phones.
-- Left sidebar, 264px by default, resizable from 200 to 420px by dragging its right edge (double-click resets): wordmark, New session, the four views (Sessions, Collections, Stats, Stacks), then every live session in three groups: Needs you, Working, Finished (first 30, "Show all" for the rest). Profile, Snapshot and Settings sit in the footer.
+- Top-left toolbar, fixed: Hide/Show sidebar (⌘\\), Back (⌘[), Forward (⌘]). Same spot with the sidebar shown or hidden. The sidebar has no logo or name; its top row only keeps New session clear of the toolbar. Hidden on phones.
+- Left sidebar, 264px by default, resizable from 200 to 420px by dragging its right edge (double-click resets): New session, the four views (Sessions, Collections, Stats, Stacks), then every live session in three groups: Needs you, Working, Finished (first 30, "Show all" for the rest). Profile, Snapshot and Settings sit in the footer.
 - Needs you is the first group whenever something waits: an amber block listing each session with its action (Blocked, Link lost, No output). With nothing waiting it is absent. It counts approvals, errors, link-lost sessions and working sessions with no output past the stall limit (`state/attention.js`).
 - Finished sorts by Recent (default), Folder or Status from its header; the same choice drives the home list. Sorted by folder, rows get folder subheads.
 - Main column: the open session fills it. With nothing open it shows the current view. Home (Sessions) leads with Needs you cards, then the prompt box, filters, Working rows and finished rows. With a session maximised, the attention bar floats bottom-left.
@@ -37,7 +37,6 @@ Older names (`--gray-bg`, `--accent-bg`, `--yellow-bg`, `--red-bg`, `--on-accent
 ## Type
 
 - UI: system sans (`--font-ui`, SF Pro on macOS). One family for labels, body and data.
-- Wordmark only: system serif (`--font-brand`, New York on macOS).
 - Code, paths, tool names: `--font-mono` (SF Mono). Session names, card titles included, use the UI sans.
 - Sizes: body 14px, sidebar rows 13.5px, meta 11.5-12.5px, session title 15.5px, Settings heading 22px. Chat text follows the user's S/M/L/XL setting through `--chat-font-size`.
 

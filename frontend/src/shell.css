@@ -46,19 +46,13 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   height: 100%;
   overflow: hidden;
 }
-.sb-brand {
+.sb-top {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 16px 16px 10px;
-}
-.sb-logo { width: 22px; height: 22px; border-radius: 6px; flex: none; }
-.sb-wordmark {
-  font-family: var(--font-brand);
-  font-size: 19px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-strong);
+  justify-content: flex-end;
+  flex: none;
+  height: 48px;
+  padding: 0 12px;
 }
 .sidebar .sb-close-mobile { display: none; margin-left: auto; }
 
@@ -988,11 +982,6 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 .app-nav button:hover:not(:disabled) { background: var(--hover); color: var(--text-strong); }
 .app-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .app-nav button:disabled { opacity: 0.35; cursor: default; }
-/* The toolbar owns the top row; the brand gets its own row below it,
-   aligned with the nav icons rather than squeezed beside the arrows. */
-.sb-brand { padding: 52px 18px 8px; }
-.sb-wordmark { font-size: 18px; }
-.sb-logo { width: 20px; height: 20px; }
 
 /* Sidebar hidden: the main column takes the full width and keeps the
    toolbar's corner clear. */
@@ -1005,7 +994,7 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 
 @media (max-width: 768px) {
   .app-nav { display: none; }
-  .sb-brand { padding: 16px 16px 10px; }
+  .sb-top { height: auto; padding: 12px 12px 4px; }
   .app.app-sb-hidden .sidebar { visibility: visible; }
   .app.app-sb-hidden .main-layout:not(.has-detail) { padding-top: 0; }
   .app.app-sb-hidden .detail-header,

@@ -16,6 +16,8 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 **Needs you** (`Sidebar.jsx`): the group shows only when something waits; the "Nothing is waiting on you." line is gone.
 
+**No logo or name in the sidebar** (`Sidebar.jsx`, `shell.css`): they took a row and repeated the window title. The top row is now a 48px spacer under the toolbar; on phones it holds the close button.
+
 ### Resizable sidebar
 
 **App.jsx, shell.css**: drag the sidebar's right edge to set its width, 200 to 420px. Double-click the edge to go back to 264px. With the edge focused, ←/→ move it 10px (Shift: 40px) and Home/End jump to the limits. The width is kept per device in `localStorage` (`sidebar-width`) and drives the grid through `--sb-w`. The edge shows an accent line while hovered or dragged. Phones keep the fixed-width drawer.

@@ -51,9 +51,10 @@ export default function Sidebar({
     <>
       {mobileOpen && <div className="sb-scrim" onClick={onCloseMobile} aria-hidden="true" />}
       <aside className={`sidebar ${mobileOpen ? 'sidebar-open' : ''}`} aria-label="Sessions and views">
-        <div className="sb-brand">
-          <img src="/app/icon-32.png" alt="" className="sb-logo" />
-          <span className="sb-wordmark">Quarterdeck</span>
+        {/* No logo or name: the window title says Quarterdeck. On desktop this
+            row only keeps New session clear of the fixed toolbar; on phones it
+            holds the close button. */}
+        <div className="sb-top">
           <button type="button" className="sb-icon sb-close-mobile" onClick={onCloseMobile} aria-label="Close sidebar">
             <IconClose />
           </button>
