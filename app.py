@@ -224,19 +224,25 @@ def preflight() -> list[str]:
     return missing
 
 
-def wait_for_backend(port, timeout=10):
+def wait_for_backend(port, timeout=60, thread=None):
     """Wait until backend is responsive.
 
     Polls /app/ rather than /api/sessions: /api/sessions now requires the local
     token, and the token has not been injected into the webview yet at this
     point. /app/ serves static assets, which are explicitly exempt from the
     local-token check so the webview can bootstrap.
+
+    The first launch after an install can take well over 10 s (macOS checks
+    the new bundle, and startup reconciles tmux on a busy machine), so the
+    limit is generous. A backend thread that has died ends the wait at once.
     """
     import urllib.request
     start = time.time()
     while time.time() - start < timeout:
+        if thread is not None and not thread.is_alive():
+            return False
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/app/")
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/app/", timeout=2)
             return True
         except Exception:
             time.sleep(0.2)
@@ -438,7 +444,7 @@ def main():
     backend_thread = threading.Thread(target=start_backend, args=(port,), daemon=True)
     backend_thread.start()
 
-    if not wait_for_backend(port):
+    if not wait_for_backend(port, thread=backend_thread):
         print(f"[deck] backend did not come up on port {port}", file=sys.stderr)
         sys.exit(1)
 

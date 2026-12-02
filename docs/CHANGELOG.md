@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-01
 
+### A slow first launch no longer quits the app
+
+**Root cause fixed**: `app.py` waited 10 s for the backend and then exited with "backend did not come up". The first launch after an install took longer on a loaded machine, so the app quit and had to be opened again.
+
+**app.py**: `wait_for_backend` waits up to 60 s, ends at once when the backend thread has died, and gives each probe a 2 s timeout.
+
 ### Text typed into a new "+" tab no longer disappears
 
 **Root cause fixed**: a chat opened from the "+" tab changes id twice (ghost, `pending:<nonce>`, real session). The starting composer kept its text in its own state, so the text was lost when the full composer replaced it. On each id change the panel reset the draft from `localStorage` for the new id, which was empty. App cleared `newChat` as soon as the real session was idle, in the same render that moved the view onto it, so the panel saw the id change without the chat key. A large paste became an attachment, and the early send passed on text only, so pressing Send did nothing. The result was an empty chat with the typed text gone.
