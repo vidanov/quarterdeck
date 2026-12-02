@@ -20,6 +20,30 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 **No logo or name in the sidebar** (`Sidebar.jsx`, `shell.css`): they took a row and repeated the window title. The top row is now a 48px spacer under the toolbar; on phones it holds the close button.
 
+### Right pane: Session info, Files, Shell
+
+**Why**: the user wanted the Claude app's right pane for the open session. Of two mockups (stacked sections, or one tool at a time) they chose one tool at a time, with Session info first.
+
+**Header icons** (`DetailPanel.jsx`, `Icons.jsx`): three icons at the right end of the session header, before ×: Session info, Files, Shell. Each opens the pane on its tool; the lit one closes it. Open state, tool and width are kept per device in `localStorage` (`rpane-open`, `rpane-tool`, `rpane-width`). The "⌨ shell" buttons in the compact bar are gone; the Shell icon replaces them.
+
+**Layout** (`shell.css`): the pane hangs inside the detail panel. The panel gets `padding-right: var(--rp-w)`, the header stretches over the pane with a negative margin and gains a hairline, and the pane sits below it (`--dh-h`, measured by a ResizeObserver, because the header grows when it wraps). Works the same in fullscreen (F).
+
+**Width**: drag the pane's left edge, 280 to 720px; double-click resets to 360px; with the edge focused, ←/→ move it 10px (Shift: 40px), Home/End jump to the limits. The shown width gives way so the transcript keeps at least 380px; the stored width stays and comes back on a wider window.
+
+**Session info** (`RightPane.jsx`): folder and path (open in Finder), git branch with the changed-file count (or "Not a git folder"), the current profile with a drift warning, model and effort, agent; context use as a meter with Compact (runs `/compact`) when the session takes input; how the session runs (started here, elsewhere, ACP, ended), its id with copy, started and updated times. The profile is the login new sessions use; the backend does not record a per-session profile.
+
+**Files** (`RightPane.jsx`, `backend/workspace.py`, `api.py`): one folder level at a time, folders first, with a breadcrumb, a dotfile toggle (`rpane-hidden-files`) and refresh. Clicking a folder opens it; clicking a file adds its relative path to the composer. Row actions: add to message, copy path, show in Finder. Each session remembers its last folder while the app runs. New read-only routes: `GET /api/sessions/{id}/workspace` (folder, git) and `GET /api/sessions/{id}/files?path=&hidden=` (one level, capped at 500 entries). `path` is resolved and must stay inside the session folder, so `..` and symlinks out of it are refused. Tests in `tests/test_workspace.py`.
+
+**Git cost**: each git spawn takes about a second on this Mac (endpoint security). `git_info` makes one call, `git status --porcelain=v2 --branch`, which gives both branch and changed files, and caches the answer per folder for 10 s. The pane asks every 30 s. Four separate calls measured 3 s.
+
+**Shell**: the panel's existing shell (per-folder tabs, xterm, input bar) moved into the pane at full height, so chat and shell sit side by side and the composer stays. The shell polls only while its tool is shown.
+
+**Phone** (max-width 768px): the pane is a bottom sheet (78% of the screen) over a scrim, with its own Session / Files / Shell tabs and a close button; the header shows only the Session info icon. It never reopens on its own on a phone. Esc or a tap on the scrim closes it.
+
+**Dev**: `vite.config.js` proxies websockets (`ws: true`, token injected on `proxyReqWs`). Before, the xterm shell never connected under `npm run dev`.
+
+Checked in dev (backend 19443, Vite 5193) with a live managed session: info, files (open folder, breadcrumb, dotfiles, `..` refused), add to message, shell running `pwd; ls`, drag resize with xterm refit, reload restores the pane, narrow window clamp, fullscreen, dark, phone sheet. Branch row checked through the unit test and a direct call on this worktree; no dev session sat in a git folder.
+
 ### Resizable sidebar
 
 **App.jsx, shell.css**: drag the sidebar's right edge to set its width, 200 to 420px. Double-click the edge to go back to 264px. With the edge focused, ←/→ move it 10px (Shift: 40px) and Home/End jump to the limits. The width is kept per device in `localStorage` (`sidebar-width`) and drives the grid through `--sb-w`. The edge shows an accent line while hovered or dragged. Phones keep the fixed-width drawer.

@@ -130,6 +130,7 @@ import {
   parseUserMessage,
 } from '../utils'
 import { IconStar, IconStarFilled, IconExpand, IconCollapse, IconMore, IconClose } from './Icons'
+import RightPane, { RP_TOOLS } from './RightPane'
 
 function StackItem({ item, index, count, sessionId, setStack, onDelete, onMove }) {
   const notify = useToast()
@@ -757,6 +758,13 @@ function EarlyComposer({ value, onChange, onSend, attachments, onPaste, onRemove
   )
 }
 
+// Right pane width: drag its left edge, arrow keys on the handle, double-click
+// to reset. The transcript column keeps at least RP_MAIN_MIN.
+const RP_MIN_W = 280
+const RP_MAX_W = 720
+const RP_DEFAULT_W = 360
+const RP_MAIN_MIN = 380
+
 function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSelect, options, expanded, onToggleExpand, focusMode, onToggleFocus, paneTheme, sessions, onNewSession, onNewChat, onRestartHere, fromWall, favourites, onToggleFavourite , earlyOutbox, onEarlySend, chatKey}) {
   const notify = useToast()
   const askConfirm = useConfirm()
@@ -776,7 +784,39 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   }, [])
   // Transcript is always the default view — it streams live updates while the
   // agent is active. `viewOverride` pins to raw pane or shell explicitly.
-  const [viewOverride, setViewOverride] = useState(null)  // null | 'raw' | 'transcript' | 'shell'
+  const [viewOverride, setViewOverride] = useState(null)  // null | 'raw' | 'transcript'
+  // Right pane: Session info, Files or Shell, one at a time. Open state, tool
+  // and width are kept per device. Phones never reopen it on their own: there
+  // it is a sheet over the transcript.
+  const [rpOpen, setRpOpen] = useState(() => {
+    try { return localStorage.getItem('rpane-open') === '1' && !window.matchMedia?.('(max-width: 768px)').matches } catch { return false }
+  })
+  const [rpTool, setRpTool] = useState(() => {
+    try { const t = localStorage.getItem('rpane-tool'); return RP_TOOLS.some(x => x.id === t) ? t : 'info' } catch { return 'info' }
+  })
+  const [rpWidth, setRpWidth] = useState(() => {
+    try { const v = parseInt(localStorage.getItem('rpane-width'), 10); return v >= RP_MIN_W && v <= RP_MAX_W ? v : RP_DEFAULT_W } catch { return RP_DEFAULT_W }
+  })
+  const shellShown = rpOpen && rpTool === 'shell'
+  const panelRef = useRef(null)
+  const headerRef = useRef(null)
+  const [headerH, setHeaderH] = useState(54)
+  const [panelW, setPanelW] = useState(0)
+  // The pane starts below the session header, which grows when its title or
+  // actions wrap; and it gives way when the window narrows, so the stored
+  // width never squeezes the transcript below RP_MAIN_MIN.
+  useLayoutEffect(() => {
+    const head = headerRef.current, panel = panelRef.current
+    if (!head || !panel || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      setHeaderH(Math.round(head.getBoundingClientRect().height))
+      setPanelW(Math.round(panel.getBoundingClientRect().width))
+    })
+    ro.observe(head)
+    ro.observe(panel)
+    return () => ro.disconnect()
+  }, [])
+  const rpShownW = panelW ? Math.max(RP_MIN_W, Math.min(rpWidth, panelW - RP_MAIN_MIN)) : rpWidth
   const [pane, setPane] = useState('')
   const [width, setWidth] = useState(() =>
     clampPanelWidth(Number(localStorage.getItem('detail-width')) || PANEL_DEFAULT))
@@ -1107,7 +1147,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   // In raw mode poll faster for responsive feel, but NEVER resurrect 150ms
   // on load — require the user to have the shell tab open.
   useEffect(() => {
-    if (!activeShellId || effectiveView !== 'shell') return
+    if (!activeShellId || !shellShown) return
     let active = true
     const poll = () => shellsApi.getShellPane(activeShellId)
       .then(d => { if (!active) return; setShellSt(d); setShellPane(d.pane || '') })
@@ -1115,7 +1155,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     poll()
     const iv = setInterval(poll, shellRawMode ? 150 : 1200)
     return () => { active = false; clearInterval(iv) }
-  }, [activeShellId, shellRawMode, effectiveView])
+  }, [activeShellId, shellRawMode, shellShown])
 
   // Auto-scroll shell pane
   useEffect(() => {
@@ -1180,8 +1220,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
           if (remaining.length > 0) {
             setActiveShellId(remaining[remaining.length - 1].shell_id)
           } else {
-            setActiveShellId(null)
-            setViewOverride(null) // back to chat
+            setActiveShellId(null) // the pane shows "Open shell" again
           }
         }
       }).catch(() => {})
@@ -2269,20 +2308,179 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
       .then(() => onRefresh && onRefresh())
   }
 
+  // ── Right pane controls ──
+  const openPaneTool = (tool, keepOpen = false) => {
+    const closing = rpOpen && rpTool === tool && !keepOpen
+    const nextOpen = !closing
+    setRpOpen(nextOpen)
+    setRpTool(tool)
+    try {
+      localStorage.setItem('rpane-open', nextOpen ? '1' : '0')
+      localStorage.setItem('rpane-tool', tool)
+    } catch { /* private window */ }
+    if (nextOpen && tool === 'shell' && !activeShellId && !shellBusy) openShellForCwd(session?.cwd)
+  }
+  const closePane = useCallback(() => {
+    setRpOpen(false)
+    try { localStorage.setItem('rpane-open', '0') } catch { /* private window */ }
+  }, [])
+  const clampPaneWidth = (w) => {
+    const panelW = panelRef.current?.getBoundingClientRect().width || window.innerWidth
+    const max = Math.max(RP_MIN_W, Math.min(RP_MAX_W, panelW - RP_MAIN_MIN))
+    return Math.round(Math.min(max, Math.max(RP_MIN_W, w)))
+  }
+  const commitPaneWidth = (w) => {
+    const c = clampPaneWidth(w)
+    setRpWidth(c)
+    try { localStorage.setItem('rpane-width', String(c)) } catch { /* private window */ }
+  }
+  const startPaneResize = (e) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const handle = e.currentTarget
+    handle.setPointerCapture?.(e.pointerId)
+    document.body.classList.add('rp-resizing')
+    // The pane hangs off the panel's right edge, so its width is that edge
+    // minus the pointer's x.
+    const right = panelRef.current?.getBoundingClientRect().right ?? window.innerWidth
+    const move = (ev) => setRpWidth(clampPaneWidth(right - ev.clientX))
+    const up = (ev) => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', up)
+      handle.removeEventListener('pointercancel', up)
+      document.body.classList.remove('rp-resizing')
+      commitPaneWidth(right - ev.clientX)
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', up)
+    handle.addEventListener('pointercancel', up)
+  }
+  const onPaneResizeKey = (e) => {
+    const step = e.shiftKey ? 40 : 10
+    // The handle is on the pane's left edge: left widens the pane.
+    if (e.key === 'ArrowLeft') { e.preventDefault(); commitPaneWidth(rpShownW + step) }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); commitPaneWidth(rpShownW - step) }
+    else if (e.key === 'Home') { e.preventDefault(); commitPaneWidth(RP_MIN_W) }
+    else if (e.key === 'End') { e.preventDefault(); commitPaneWidth(RP_MAX_W) }
+  }
+  // Puts a path from the file list into the composer, after what is there.
+  const mentionPath = (p) => {
+    const cur = draftRef.current?.value ?? draft ?? ''
+    const sep = cur && !/\s$/.test(cur) ? ' ' : ''
+    const v = `${cur}${sep}${p} `
+    setDraft(v)
+    if (draftRef.current) {
+      draftRef.current.value = v
+      draftRef.current.focus()
+      draftRef.current.setSelectionRange(v.length, v.length)
+    }
+  }
+
   if (!session) return null
+  // The shell lives in the right pane, next to the transcript.
+  const shellBlock = (
+        <div className="detail-shell-full">
+          {/* Shell tabs strip — only shells in the same folder */}
+          {(() => {
+            const sessionCwd = session?.cwd || ''
+            const sameFolder = shells.filter(sh =>
+              !sessionCwd || sh.cwd === sessionCwd ||
+              sh.cwd.startsWith(sessionCwd + '/') ||
+              sessionCwd.startsWith(sh.cwd + '/')
+            )
+            const folderName = sessionCwd.replace(/.*\//, '') || sessionCwd
+            return (
+              <div className="detail-shell-strip">
+                {sameFolder.map(sh => {
+                  const label = sh.cwd.replace(/.*\//, '') || sh.cwd
+                  return (
+                    <button
+                      key={sh.shell_id}
+                      className={`detail-shell-tab${activeShellId === sh.shell_id ? ' active' : ''}${!sh.alive ? ' dead' : ''}`}
+                      onClick={() => setActiveShellId(activeShellId === sh.shell_id ? null : sh.shell_id)}
+                      title={sh.cwd}>
+                      <span className="detail-shell-tab-dot">{sh.alive ? '🟢' : '⚪'}</span>
+                      <span className="detail-shell-tab-label">{label}</span>
+                      <span className="detail-shell-tab-close"
+                            onClick={e => { e.stopPropagation(); closeShellTab(sh.shell_id) }}
+                            title="Close this shell">×</span>
+                    </button>
+                  )
+                })}
+                <button className="detail-shell-add-btn"
+                        disabled={shellBusy}
+                        onClick={() => openShellForCwd(sessionCwd)}
+                        title={`New shell in ${folderName || '~'}`}>
+                  + New
+                </button>
+              </div>
+            )
+          })()}
+          {/* Shell pane content */}
+          {!activeShellId ? (
+            <div className="detail-shell-empty">
+              <button className="detail-shell-open-btn"
+                      disabled={shellBusy}
+                      onClick={() => openShellForCwd(session?.cwd)}>
+                Open shell{session?.cwd ? ` in ${session.cwd.replace(/.*\//, '')}` : ''}
+              </button>
+            </div>
+          ) : (
+            <div className={`detail-shell-view terminal terminal-live pane-${paneTheme}`} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+              {!shellSt?.alive && !shellSt?.exists && (
+                <div className="detail-shell-open-row">
+                  <span className="detail-shell-hint">Shell not found.</span>
+                  <button className="detail-shell-open-btn" disabled={shellBusy}
+                          onClick={() => openShellForCwd(session?.cwd)}>Restart</button>
+                </div>
+              )}
+              {!shellSt?.alive && shellSt?.exists && (
+                <div className="detail-shell-open-row">
+                  <span className="detail-shell-hint">⚠ Shell exited.</span>
+                  <button className="detail-shell-open-btn" disabled={shellBusy}
+                          onClick={() => openShellForCwd(session?.cwd)}>Restart</button>
+                </div>
+              )}
+              {isMobileBrowser ? (
+                <div className="shell-mobile-unavailable">
+                  Terminal shell is not available in mobile browsers.
+                </div>
+              ) : (
+                <XtermPane
+                  shellId={activeShellId}
+                  cwd={session?.cwd || '~'}
+                  active={shellShown}
+                  localToken={window._qdLocalToken || ''}
+                  onReady={() => { setShellSt(st => st ? { ...st, alive: true } : st) }}
+                  onDead={() => { setShellSt(st => st ? { ...st, alive: false } : st) }}
+                  cmdToSend={shellCmd || null}
+                  onCmdSent={() => setShellCmd('')}
+                />
+              )}
+              <ShellInputBar
+                disabled={!shellSt?.alive}
+                onSend={(text) => setShellCmd(text)}
+                onKey={(seq) => setShellCmd(seq)}
+              />
+            </div>
+          )}
+        </div>
+  )
+
   const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.done
   const title = detail?.title || session.title
   // The app sidebar lists every session, so the per-session tabs are hidden
   // (shell.css) and the top-right × is the one close control for all sessions.
 
   return (<>
-    <div className={`detail-panel ${expanded ? 'detail-expanded' : ''} ${fromWall ? 'detail-from-wall' : ''}`}
-         style={expanded ? undefined : { width }}>
+    <div ref={panelRef}
+         className={`detail-panel ${expanded ? 'detail-expanded' : ''} ${fromWall ? 'detail-from-wall' : ''}${rpOpen ? ' rp-open' : ''}`}
+         style={{ ...(expanded ? {} : { width }), '--rp-w': `${rpShownW}px`, '--dh-h': `${headerH}px` }}>
       {!expanded && (
         <div className="detail-resize" onPointerDown={startResize} onDoubleClick={resetWidth}
              title="Drag to resize · double-click to reset" />
       )}
-      <div className="detail-header">
+      <div className="detail-header" ref={headerRef}>
         <span className="detail-status" style={{ color: cfg.color }}>{cfg.label}</span>
         <div className="detail-header-title">
           {renaming ? (
@@ -2459,6 +2657,21 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
             )}
           </div>
           </>)}
+          {/* Right pane tools: each icon opens the pane on its tool; the lit
+              one closes it again. */}
+          <span className="detail-rp-tools" role="group" aria-label="Side pane">
+            {RP_TOOLS.map(t => {
+              const on = rpOpen && rpTool === t.id
+              return (
+                <button key={t.id} className={`detail-icon detail-rp-btn${on ? ' active' : ''}`}
+                        aria-pressed={on} aria-label={on ? `Hide ${t.title.toLowerCase()}` : t.title}
+                        title={on ? `Hide ${t.title.toLowerCase()}` : t.title}
+                        onClick={() => openPaneTool(t.id)}>
+                  <t.Icon />
+                </button>
+              )
+            })}
+          </span>
           {(
             <button className="detail-close" onClick={onClose} aria-label="Close session" title="Close"><IconClose /></button>
           )}
@@ -2663,15 +2876,6 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                 <button className={`detail-pin-btn ${viewOverride === 'raw' ? 'active' : ''}`} onClick={() => setViewOverride('raw')} title="Raw tmux pane">raw</button>
               </div>
             )}
-            {!isMobileBrowser && (
-              <button className={`detail-pin-btn-shell ${viewOverride === 'shell' ? 'active' : ''}`}
-                      onClick={() => {
-                        if (viewOverride === 'shell') { setViewOverride(null); return }
-                        setViewOverride('shell')
-                        if (!activeShellId) openShellForCwd(session?.cwd)
-                      }}
-                      title="Open terminal shell for this project">⌨ shell</button>
-            )}
             {session.context_pct != null && session.context_pct !== '' && (
               <ContextPct pct={session.context_pct} onCompact={() => queueOrSend('/compact')} />
             )}
@@ -2694,13 +2898,6 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
               <button className={`detail-pin-btn ${viewOverride === 'raw' ? 'active' : ''}`} onClick={() => setViewOverride('raw')}>raw</button>
             </div>
           )}
-          <button className={`detail-pin-btn-shell ${viewOverride === 'shell' ? 'active' : ''}`}
-                  onClick={() => {
-                    if (viewOverride === 'shell') { setViewOverride(null); return }
-                    setViewOverride('shell')
-                    if (!activeShellId) openShellForCwd(session?.cwd)
-                  }}
-                  title="Terminal shell">⌨ shell</button>
           {session.context_pct != null && session.context_pct !== '' && (
             <ContextPct pct={session.context_pct} onCompact={() => queueOrSend('/compact')} />
           )}
@@ -3105,98 +3302,9 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
       )}
       {/* Composer lives with the output it belongs to, so reading and replying
           happen in one place. */}
-      {/* ── Shell view — full height, replaces transcript/live when active ── */}
-      {effectiveView === 'shell' && (
-        <div className="detail-shell-full">
-          {/* Shell tabs strip — only shells in the same folder */}
-          {(() => {
-            const sessionCwd = session?.cwd || ''
-            const sameFolder = shells.filter(sh =>
-              !sessionCwd || sh.cwd === sessionCwd ||
-              sh.cwd.startsWith(sessionCwd + '/') ||
-              sessionCwd.startsWith(sh.cwd + '/')
-            )
-            const folderName = sessionCwd.replace(/.*\//, '') || sessionCwd
-            return (
-              <div className="detail-shell-strip">
-                {sameFolder.map(sh => {
-                  const label = sh.cwd.replace(/.*\//, '') || sh.cwd
-                  return (
-                    <button
-                      key={sh.shell_id}
-                      className={`detail-shell-tab${activeShellId === sh.shell_id ? ' active' : ''}${!sh.alive ? ' dead' : ''}`}
-                      onClick={() => setActiveShellId(activeShellId === sh.shell_id ? null : sh.shell_id)}
-                      title={sh.cwd}>
-                      <span className="detail-shell-tab-dot">{sh.alive ? '🟢' : '⚪'}</span>
-                      <span className="detail-shell-tab-label">{label}</span>
-                      <span className="detail-shell-tab-close"
-                            onClick={e => { e.stopPropagation(); closeShellTab(sh.shell_id) }}
-                            title="Close this shell">×</span>
-                    </button>
-                  )
-                })}
-                <button className="detail-shell-add-btn"
-                        disabled={shellBusy}
-                        onClick={() => openShellForCwd(sessionCwd)}
-                        title={`New shell in ${folderName || '~'}`}>
-                  + New
-                </button>
-              </div>
-            )
-          })()}
-          {/* Shell pane content */}
-          {!activeShellId ? (
-            <div className="detail-shell-empty">
-              <button className="detail-shell-open-btn"
-                      disabled={shellBusy}
-                      onClick={() => openShellForCwd(session?.cwd)}>
-                Open shell{session?.cwd ? ` in ${session.cwd.replace(/.*\//, '')}` : ''}
-              </button>
-            </div>
-          ) : (
-            <div className={`detail-shell-view terminal terminal-live pane-${paneTheme}`} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-              {!shellSt?.alive && !shellSt?.exists && (
-                <div className="detail-shell-open-row">
-                  <span className="detail-shell-hint">Shell not found.</span>
-                  <button className="detail-shell-open-btn" disabled={shellBusy}
-                          onClick={() => openShellForCwd(session?.cwd)}>Restart</button>
-                </div>
-              )}
-              {!shellSt?.alive && shellSt?.exists && (
-                <div className="detail-shell-open-row">
-                  <span className="detail-shell-hint">⚠ Shell exited.</span>
-                  <button className="detail-shell-open-btn" disabled={shellBusy}
-                          onClick={() => openShellForCwd(session?.cwd)}>Restart</button>
-                </div>
-              )}
-              {isMobileBrowser ? (
-                <div className="shell-mobile-unavailable">
-                  Terminal shell is not available in mobile browsers.
-                </div>
-              ) : (
-                <XtermPane
-                  shellId={activeShellId}
-                  cwd={session?.cwd || '~'}
-                  active={effectiveView === 'shell'}
-                  localToken={window._qdLocalToken || ''}
-                  onReady={() => { setShellSt(st => st ? { ...st, alive: true } : st) }}
-                  onDead={() => { setShellSt(st => st ? { ...st, alive: false } : st) }}
-                  cmdToSend={shellCmd || null}
-                  onCmdSent={() => setShellCmd('')}
-                />
-              )}
-              <ShellInputBar
-                disabled={!shellSt?.alive}
-                onSend={(text) => setShellCmd(text)}
-                onKey={(seq) => setShellCmd(seq)}
-              />
-            </div>
-          )}
-        </div>
-      )}
       <div className="detail-footer">
       <div className="composer">
-        {canSend && effectiveView !== 'shell' ? (
+        {canSend ? (
           <>
             {chipsOpen && (
               <div className="composer-commands-wrap">
@@ -3564,6 +3672,14 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
         )}
       </div>
       </div>{/* detail-footer */}
+      {rpOpen && (
+        <RightPane tool={rpTool} onTool={(t) => openPaneTool(t, true)} onClose={closePane}
+                   session={session} shell={shellBlock} notify={notify}
+                   onCompact={canSend ? () => queueOrSend('/compact') : undefined}
+                   onMention={canSend ? mentionPath : undefined}
+                   width={rpShownW} onResizeStart={startPaneResize} onResizeKey={onPaneResizeKey}
+                   onResizeReset={() => commitPaneWidth(RP_DEFAULT_W)} />
+      )}
     </div>
     {secretsModalOpen && createPortal(
       <SecretsPanel cwd={session.cwd} onClose={() => setSecretsModalOpen(false)} modal />,

@@ -34,6 +34,7 @@ from . import screenshots
 from . import shell
 from . import tmux_manager as tmux
 from . import v3 as v3mod
+from . import workspace
 from .cache import LruCache
 from .logs import rotate_if_big
 from .config import (
@@ -7427,6 +7428,37 @@ def shells_resize(shell_id: str, payload: dict):
 @app.delete("/api/shells/{shell_id}")
 def shells_close(shell_id: str):
     return shell.close_named(shell_id)
+
+
+# --- Right pane: the open session's working folder (read-only) ---
+
+def _session_cwd(session_id: str) -> str:
+    meta = read_metadata(session_id) or {}
+    return str(Path(meta.get("cwd") or "").expanduser()) if meta.get("cwd") else ""
+
+
+@app.get("/api/sessions/{session_id}/workspace")
+def session_workspace(session_id: str):
+    """Folder and git state of a session's working folder for the right pane."""
+    cwd = _session_cwd(session_id)
+    if not cwd:
+        return {"error": "Session has no folder"}
+    return {
+        "cwd": cwd,
+        "cwd_display": shorten_path(cwd),
+        "exists": Path(cwd).is_dir(),
+        "git": workspace.git_info(cwd),
+    }
+
+
+@app.get("/api/sessions/{session_id}/files")
+def session_files(session_id: str, path: str = "", hidden: bool = False):
+    """One level of the session's folder. `path` is relative to it and may
+    not leave it."""
+    cwd = _session_cwd(session_id)
+    if not cwd:
+        return {"error": "Session has no folder"}
+    return workspace.list_dir(cwd, path, show_hidden=hidden)
 
 
 # ── PTY terminal WebSocket ───────────────────────────────────────────────────
