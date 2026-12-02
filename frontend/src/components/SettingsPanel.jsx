@@ -2612,9 +2612,9 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
             // Show the *saved default* for each device (from state, not live view).
             // Falls back to sessionViewMode for the current device on first use.
             const isMobile = window.innerWidth <= 768
-            const desktopVal = ['cards','list','wall'].includes(viewDefaults.desktop) ? viewDefaults.desktop
+            const desktopVal = ['cards','wall'].includes(viewDefaults.desktop) ? viewDefaults.desktop
               : (!isMobile ? (sessionViewMode || 'wall') : 'wall')
-            const mobileVal  = ['cards','list','wall'].includes(viewDefaults.mobile)  ? viewDefaults.mobile
+            const mobileVal  = ['cards','wall'].includes(viewDefaults.mobile)  ? viewDefaults.mobile
               : (isMobile  ? (sessionViewMode || 'cards') : 'cards')
             const handleChange = (device, v) => {
               setViewDefaults(prev => ({ ...prev, [device]: v }))
@@ -2628,7 +2628,6 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
                     onChange={e => handleChange('desktop', e.target.value)}>
               <option value="wall">Wall</option>
               <option value="cards">Cards</option>
-              <option value="list">List</option>
             </select>
           </div>
           <div className="settings-row">
@@ -2638,7 +2637,6 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
                     onChange={e => handleChange('mobile', e.target.value)}>
               <option value="wall">Wall</option>
               <option value="cards">Cards</option>
-              <option value="list">List</option>
             </select>
           </div>
             </>)

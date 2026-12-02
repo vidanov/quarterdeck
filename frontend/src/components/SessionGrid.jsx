@@ -725,172 +725,45 @@ function AttentionBar({ sessions, selectedId, onPick }) {
   )
 }
 
-function ListRow({ s, a, selected, onSelect, onOpenFull, onKill, onCancelPending, killing, held, onRespondApproval }) {
-  const cfg = STATUS_CONFIG[s.status] || STATUS_CONFIG.done
-  const notify = useToast()
-  const [renaming, setRenaming] = useState(false)
-  const [nameDraft, setNameDraft] = useState('')
-
-  const startRename = (e) => {
-    e.stopPropagation()
-    setNameDraft(s.title || s.name || '')
-    setRenaming(true)
-  }
-
-  const saveRename = (e) => {
-    if (e) e.stopPropagation()
-    const title = nameDraft.trim()
-    setRenaming(false)
-    if (!title || title === (s.title || s.name)) return
-    api.renameSession(s.id, title)
-      .then(d => { if (d.error) notify(`Rename failed: ${d.error}`, 'error') })
-  }
-
-  return (
-    <li
-      className={`list-row${selected?.id === s.id ? ' list-row-selected' : ''}${s.status === 'awaiting-approval' ? ' list-row-waiting' : ''}`}
-      onClick={() => s.control !== 'starting' && onSelect(s)}
-      onDoubleClick={() => s.control !== 'starting' && !renaming && onOpenFull(s)}>
-      <span className="list-dot" style={{ background: cfg.color }} title={cfg.label} />
-      {renaming ? (
-        <input
-          className="list-rename-input"
-          value={nameDraft}
-          autoFocus
-          onClick={(e) => e.stopPropagation()}
-          onChange={(e) => setNameDraft(e.target.value)}
-          onBlur={saveRename}
-          onKeyDown={(e) => {
-            e.stopPropagation()
-            if (e.key === 'Enter') saveRename(e)
-            if (e.key === 'Escape') setRenaming(false)
-          }}
-        />
-      ) : (
-        <span className="list-name" title="Click to rename"
-              onClick={e => { e.stopPropagation(); startRename(e) }}>{s.name}</span>
-      )}
-      {s.stalled && <span className="list-stalled" title="No output for an extended period">⚠</span>}
-      {s.gated && <span className="list-gated" title="Gated">🔒</span>}
-      <span className="list-state">{a?.action || (cfg.canonical || cfg.label.replace(/^\W+\s*/, ''))}</span>
-      {held && onRespondApproval && (
-        <span className="list-approval" onClick={e => e.stopPropagation()}>
-          <button className="list-approval-allow"
-                  onClick={() => onRespondApproval(s.id, held.request_id, true)}>Allow</button>
-          <button className="list-approval-deny"
-                  onClick={() => onRespondApproval(s.id, held.request_id, false)}>Deny</button>
-          <span className="list-approval-tool" title={JSON.stringify(held.tool_input)}>
-            {held.tool_name || 'tool'}
-          </span>
-        </span>
-      )}
-      <span className="list-path" title={s.cwd}>{s.folder || showPath(s)}</span>
-      <span className="list-time">{timeAgo(s.updated_at)}</span>
-      {s.nonce ? (
-        <button className="list-kill" title="Give up on this spawn"
-                onClick={(e) => { e.stopPropagation(); onCancelPending(s.nonce) }}>×</button>
-      ) : s.status !== 'done' && (
-        <button className="list-kill" disabled={killing.has(s.id)}
-                title="End session"
-                onClick={(e) => { e.stopPropagation(); onKill(s.id, e) }}>
-          {killing.has(s.id) ? '⟳' : '×'}
-        </button>
-      )}
-    </li>
-  )
-}
 const STATUS_ORDER = { 'awaiting-approval': 0, 'stalled': 1, 'thinking': 2, 'running': 3, 'idle': 4, 'done': 5, 'error': 6 }
 
-function ListView({ needsYou, working, review = [], selected, onSelect, onOpenFull, onKill, onCancelPending, onTakeover, killing, heldBySession, onRespondApproval }) {
-  const all = [...needsYou.map(({ s, a }) => ({ s, a })), ...working.map(({ s, a }) => ({ s, a })), ...review.map(({ s, a }) => ({ s, a }))]
-  const listRef = useRef(null)
-  const [sort, setSort] = useState({ key: null, dir: 1 }) // null = default (attention-first)
+// Order `{ s, a }` rows by sort = { key: 'age' | 'cwd' | 'status', dir: 1 | -1 }.
+function sortRows(rows, sort) {
+  if (!sort?.key) return rows
+  const value = ({ s }) => sort.key === 'status' ? (STATUS_ORDER[s.status] ?? 9)
+    : sort.key === 'age' ? new Date(s.updated_at || 0).getTime()
+    : (s.folder || s.cwd || '').toLowerCase()
+  return [...rows].sort((x, y) => {
+    const av = value(x), bv = value(y)
+    return av < bv ? -sort.dir : av > bv ? sort.dir : 0
+  })
+}
 
-  const sorted = useMemo(() => {
-    if (!sort.key) return all
-    return [...all].sort((a, b) => {
-      let av, bv
-      if (sort.key === 'status') {
-        av = STATUS_ORDER[a.s.status] ?? 9
-        bv = STATUS_ORDER[b.s.status] ?? 9
-      } else if (sort.key === 'age') {
-        av = new Date(a.s.updated_at || 0).getTime()
-        bv = new Date(b.s.updated_at || 0).getTime()
-      } else if (sort.key === 'cwd') {
-        av = (a.s.folder || a.s.cwd || '').toLowerCase()
-        bv = (b.s.folder || b.s.cwd || '').toLowerCase()
-      }
-      if (av < bv) return -sort.dir
-      if (av > bv) return sort.dir
-      return 0
-    })
-  }, [all, sort])
-
-  const toggleSort = (key) => setSort(prev =>
-    prev.key === key ? { key, dir: -prev.dir } : { key, dir: 1 }
-  )
-
-  const sortIcon = (key) => sort.key !== key ? '⇅' : sort.dir === 1 ? '↑' : '↓'
-
-  // Keyboard navigation: j/k move selection, Enter opens full, Escape deselects.
-  // Only active when no input/textarea has focus.
+// j/k move the selection through the rows in screen order, Enter opens the
+// selected session full size, Escape clears it. Off while typing or while a
+// button or link has focus, so arrows, Enter and Escape keep their own jobs.
+function useRowKeys(rows, selected, onSelect, onOpenFull) {
   useEffect(() => {
-    if (!all.length) return
+    if (!rows.length) return
     const onKey = (e) => {
       const el = e.target
       if (el?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el?.tagName)) return
+      if (el?.closest?.('button, a, [role="button"], [role="dialog"], .detail-panel, .xterm')) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-
-      const ids = all.map(({ s }) => s.id)
-      const curIdx = selected ? ids.indexOf(selected.id) : -1
-
-      if (e.key === 'j' || e.key === 'ArrowDown') {
-        e.preventDefault()
-        const next = Math.min(curIdx + 1, ids.length - 1)
-        const s = all[next]?.s
-        if (s && s.control !== 'starting') onSelect(s)
-      } else if (e.key === 'k' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        if (curIdx <= 0) return
-        const s = all[curIdx - 1]?.s
-        if (s && s.control !== 'starting') onSelect(s)
-      } else if (e.key === 'Enter' && selected) {
-        e.preventDefault()
-        onOpenFull(selected)
-      } else if (e.key === 'Escape' && selected) {
-        e.preventDefault()
-        onSelect(null)
-      }
+      const ids = rows.map(({ s }) => s.id)
+      const cur = selected ? ids.indexOf(selected.id) : -1
+      let s = null
+      if (e.key === 'j') s = rows[Math.min(cur + 1, rows.length - 1)]?.s
+      else if (e.key === 'k') s = cur > 0 ? rows[cur - 1]?.s : null
+      else if (e.key === 'Enter' && selected) { e.preventDefault(); onOpenFull(selected); return }
+      else if (e.key === 'Escape' && selected) { e.preventDefault(); onSelect(null); return }
+      else return
+      e.preventDefault()
+      if (s && s.control !== 'starting') onSelect(s)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [all, selected, onSelect, onOpenFull])
-
-  if (!all.length) return null
-  return (
-    <div className="list-view" ref={listRef}>
-      <div className="list-sort-bar">
-        <button className={`list-sort-btn${sort.key === 'status' ? ' active' : ''}`}
-                onClick={() => toggleSort('status')}>Status {sortIcon('status')}</button>
-        <button className={`list-sort-btn${sort.key === 'cwd' ? ' active' : ''}`}
-                onClick={() => toggleSort('cwd')}>Folder {sortIcon('cwd')}</button>
-        <button className={`list-sort-btn${sort.key === 'age' ? ' active' : ''}`}
-                onClick={() => toggleSort('age')}>Age {sortIcon('age')}</button>
-        {sort.key && <button className="list-sort-reset" onClick={() => setSort({ key: null, dir: 1 })}>✕</button>}
-        <span className="list-sort-count">{sorted.length}</span>
-      </div>
-      <ul className="list-rows">
-        {sorted.map(({ s, a }) => (
-          <ListRow key={s.id} s={s} a={a} selected={selected}
-                   onSelect={onSelect} onOpenFull={onOpenFull}
-                   onKill={onKill} onCancelPending={onCancelPending}
-                   killing={killing}
-                   held={heldBySession?.get(s.id)}
-                   onRespondApproval={onRespondApproval} />
-        ))}
-      </ul>
-    </div>
-  )
+  }, [rows, selected, onSelect, onOpenFull])
 }
 
-export { CardReply, SessionCard, AttentionBar, ListView }
+export { CardReply, SessionCard, AttentionBar, sortRows, useRowKeys }
