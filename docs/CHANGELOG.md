@@ -6,6 +6,14 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Credit usage in the sidebar
+
+**Why**: the user wanted an overall usage indicator.
+
+**Data** (`backend/usage.py`, `GET /api/usage`): kiro-cli records the credits of every turn. V1 session json has `metering_usage` and `end_timestamp` per entry of `user_turn_metadatas`; V3 `messages.jsonl` has `usage_summary` lines with `timestamp` and `promptTurnSummaries[].usage`. The backend sums them per local day across all sessions. Only files modified in the last 35 days are read (session files only grow), and each file's day totals are cached by mtime. Measured on this Mac: 3.5 s cold, 0.15 s warm; the route caches its result for 60 s and is warmed 45 s after launch. Tests: `tests/test_usage.py`.
+
+**UI** (`Sidebar.jsx`, `shell.css`): a card above the footer shows credits this month, today and the last 7 days, with a 14-day bar strip (today in solid green). It refreshes every 5 minutes and opens Stats on click. Kiro does not store the plan's limit locally, so the card shows spend, not what is left. Totals come from the session files on disk: a session deleted or trimmed by kiro-cli drops out of them.
+
 ### Honest resume, tmux fallback, white chat ground
 
 **"Session resumed" when it was not** (`App.jsx`): after the resume call the toast said "Session resumed" at once. In the installed app the session did start (tmux had it), but `/api/sessions` was failing, so it never showed up and the claim read as false. The toast now says "Starting session…" and switches to "Session resumed" only when the session is in the list, then opens it. After 60 s without it, it says so. An HTTP error from resume shows its message instead of "backend unreachable".

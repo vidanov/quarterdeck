@@ -1,0 +1,85 @@
+"""Credit totals from V1 session json and V3 messages.jsonl."""
+import json
+import os
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from backend import usage
+
+
+def _utc_noon(days_ago: int) -> str:
+    # Noon local time, written as UTC, so the local day is unambiguous.
+    d = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=days_ago)
+    return d.astimezone().isoformat()
+
+
+def _v1(path: Path, turns):
+    path.write_text(json.dumps({"session_state": {"conversation_metadata": {"user_turn_metadatas": [
+        {"end_timestamp": ts, "metering_usage": [{"value": c, "unit": "credit"}]} for ts, c in turns
+    ]}}}))
+
+
+def _v3(path: Path, turns):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps({"timestamp": "x", "payload": {"type": "message"}})]
+    for ts, c in turns:
+        lines.append(json.dumps({"timestamp": ts, "payload": {
+            "type": "usage_summary",
+            "promptTurnSummaries": [{"unit": "credit", "usage": c}]}}))
+    path.write_text("\n".join(lines) + "\n")
+
+
+def setup_function():
+    usage._cache.clear()
+
+
+def test_sums_both_formats_per_day(tmp_path):
+    cli = tmp_path / "cli"
+    cli.mkdir()
+    _v1(cli / "a.json", [(_utc_noon(0), 1.5), (_utc_noon(0), 0.5), (_utc_noon(1), 2.0)])
+    sess = tmp_path / "ws" / "sess_1"
+    _v3(sess / "messages.jsonl", [(_utc_noon(0), 3.0)])
+    days = usage.per_day(cli, [sess])
+    today = datetime.now().date().isoformat()
+    yesterday = (datetime.now().date() - timedelta(days=1)).isoformat()
+    assert days[today] == 5.0
+    assert days[yesterday] == 2.0
+    s = usage.summary(days)
+    assert s["today"] == 5.0
+    assert s["week"] == 7.0
+    assert len(s["days"]) == 14 and s["days"][-1] == {"day": today, "credits": 5.0}
+
+
+def test_files_untouched_inside_the_window_are_skipped(tmp_path):
+    cli = tmp_path / "cli"
+    cli.mkdir()
+    _v1(cli / "old.json", [(_utc_noon(0), 9.0)])
+    old = time.time() - (usage.WINDOW_DAYS + 1) * 86400
+    os.utime(cli / "old.json", (old, old))
+    assert usage.per_day(cli, []) == {}
+
+
+def test_changed_file_is_read_again(tmp_path):
+    cli = tmp_path / "cli"
+    cli.mkdir()
+    f = cli / "a.json"
+    _v1(f, [(_utc_noon(0), 1.0)])
+    assert sum(usage.per_day(cli, []).values()) == 1.0
+    _v1(f, [(_utc_noon(0), 1.0), (_utc_noon(0), 2.0)])
+    later = time.time() + 5
+    os.utime(f, (later, later))
+    assert sum(usage.per_day(cli, []).values()) == 3.0
+
+
+def test_broken_files_count_as_nothing(tmp_path):
+    cli = tmp_path / "cli"
+    cli.mkdir()
+    (cli / "bad.json").write_text("{not json")
+    sess = tmp_path / "ws" / "sess_2"
+    sess.mkdir(parents=True)
+    (sess / "messages.jsonl").write_text('{"payload": {"type": "usage_summary"\n')
+    assert usage.per_day(cli, [sess]) == {}

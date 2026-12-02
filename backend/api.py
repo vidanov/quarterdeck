@@ -34,6 +34,7 @@ from . import screenshots
 from . import shell
 from . import tmux_manager as tmux
 from . import v3 as v3mod
+from . import usage as usage_mod
 from . import workspace
 from .cache import LruCache
 from .logs import rotate_if_big
@@ -184,6 +185,10 @@ async def lifespan(_app: FastAPI):
         time.sleep(45)
         try:
             _archive_snapshot()
+        except Exception:
+            pass
+        try:
+            get_usage()
         except Exception:
             pass
     threading.Thread(target=_warm_archive_index, daemon=True, name="archive-warmup").start()
@@ -10221,6 +10226,25 @@ def get_projects(refresh: bool = False):
     _projects_cache["data"] = payload
     _projects_cache["ts"] = time.time()
     return {**payload, "cached": False, "age_seconds": 0}
+
+
+# --- Credit usage ---
+# Sums the credits kiro-cli records per turn across every session (see
+# backend/usage.py). The sidebar polls it every few minutes; one computed
+# result serves all callers for 60 s.
+_usage_result: dict = {}
+_usage_result_lock = threading.Lock()
+
+
+@app.get("/api/usage")
+def get_usage():
+    with _usage_result_lock:
+        if _usage_result.get("data") and time.time() - _usage_result.get("ts", 0) < 60:
+            return _usage_result["data"]
+        days = usage_mod.per_day(SESSIONS_DIR, [d for _, d in v3mod.all_v3_sessions()])
+        data = usage_mod.summary(days)
+        _usage_result.update(data=data, ts=time.time())
+        return data
 
 
 # --- Archive search ---

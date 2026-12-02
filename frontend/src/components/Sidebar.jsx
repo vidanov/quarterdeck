@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { timeAgo } from '../utils'
+import { getJSON } from '../api/client'
 import {
   IconPlus, IconChat, IconFolder, IconChart, IconLayers, IconGear, IconCamera, IconClose,
 } from './Icons'
@@ -33,6 +34,41 @@ function Row({ s, a, kind, selected, onSelect }) {
       <span className="sb-row-title">{s.name || s.title || s.folder || '…'}</span>
       {s.is_favourite && <span className="sb-row-fav" aria-label="Favourite">★</span>}
       <span className="sb-row-time">{kind === 'needs' && a?.action ? a.action : timeAgo(s.updated_at)}</span>
+    </button>
+  )
+}
+
+const USAGE_POLL_MS = 5 * 60 * 1000
+const fmtCredits = (n) => (n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n.toFixed(2)).toString()
+
+// Credits spent across every session, from what kiro-cli records per turn
+// (`/api/usage`). Kiro does not report the plan's limit locally, so this shows
+// spend, not what is left: today, this month, and a 14-day bar strip.
+function UsageMeter({ onOpen }) {
+  const [u, setU] = useState(null)
+  useEffect(() => {
+    let alive = true
+    const load = () => getJSON('/api/usage', 60000).then(d => { if (alive && d && !d.error) setU(d) }).catch(() => {})
+    load()
+    const t = setInterval(load, USAGE_POLL_MS)
+    return () => { alive = false; clearInterval(t) }
+  }, [])
+  if (!u) return null
+  const peak = Math.max(...u.days.map(d => d.credits), 0.01)
+  return (
+    <button type="button" className="sb-usage" onClick={onOpen}
+            title={`Credits used: ${fmtCredits(u.today)} today, ${fmtCredits(u.week)} in the last 7 days, ${fmtCredits(u.month)} in ${u.month_label}. Summed from every session's turns.`}>
+      <span className="sb-usage-head">
+        <span className="sb-usage-label">Credits</span>
+        <span className="sb-usage-month"><b>{fmtCredits(u.month)}</b> in {u.month_label}</span>
+      </span>
+      <span className="sb-usage-bars" aria-hidden="true">
+        {u.days.map((d, i) => (
+          <span key={d.day} className={`sb-usage-bar ${i === u.days.length - 1 ? 'sb-usage-bar-today' : ''}`}
+                style={{ height: `${Math.max(2, Math.round((d.credits / peak) * 100))}%` }} />
+        ))}
+      </span>
+      <span className="sb-usage-sub">{fmtCredits(u.today)} today · {fmtCredits(u.week)} last 7 days</span>
     </button>
   )
 }
@@ -138,6 +174,8 @@ export default function Sidebar({
             <p className="sb-empty">No sessions yet. Start one with New session.</p>
           )}
         </div>
+
+        <UsageMeter onOpen={() => { onNav('stats'); onCloseMobile?.() }} />
 
         <div className="sb-foot">
           <div className="sb-profile">{profileSlot}</div>

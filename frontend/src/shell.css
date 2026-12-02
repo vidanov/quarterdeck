@@ -1308,3 +1308,29 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
   border-left: 3px solid var(--border-strong);
   padding-left: 12px;
 }
+
+/* ── Credit usage (sidebar, above the footer) ─────────────────────────── */
+.sb-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 10px 8px;
+  padding: 9px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
+}
+.sb-usage:hover { background: var(--hover); border-color: var(--border-strong); }
+.sb-usage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.sb-usage-label { font-size: 12px; font-weight: 600; color: var(--text-strong); }
+.sb-usage-month { font-size: 12px; color: var(--text-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sb-usage-month b { color: var(--text-strong); font-weight: 600; }
+.sb-usage-bars { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
+.sb-usage-bar { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.sb-usage-bar-today { background: var(--accent); }
+.sb-usage-sub { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
