@@ -1354,3 +1354,22 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 .folder-recent { background: var(--surface); box-shadow: var(--shadow-md); }
 .folder-recent-row, .folder-recent-name { color: var(--text); }
 .folder-recent-age, .folder-recent-sub, .folder-recent-empty { font-size: 12px; color: var(--text-dim); }
+
+/* ── Stats: credits ───────────────────────────────────────────────────── */
+.stats-credits-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+.stats-credits-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--bg); }
+.stats-credits-value { font-size: 22px; font-weight: 650; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.stats-credits-label { font-size: 12.5px; color: var(--text-dim); margin-top: 2px; }
+.stats-credits-chart { display: flex; align-items: flex-end; gap: 3px; height: 96px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.stats-credits-col { flex: 1; min-width: 3px; height: 100%; display: flex; align-items: flex-end; }
+.stats-credits-bar { width: 100%; border-radius: 3px 3px 0 0; background: color-mix(in srgb, var(--accent) 40%, transparent); }
+.stats-credits-col:hover .stats-credits-bar { background: color-mix(in srgb, var(--accent) 65%, transparent); }
+.stats-credits-bar.today { background: var(--accent); }
+.stats-credits-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-dim); margin: 6px 0 16px; }
+.stats-credits-sub { font-size: 13px; font-weight: 600; color: var(--text); margin: 0 0 8px; }
+.stats-credits-note { font-size: 13px; color: var(--text-dim); }
+.stats-bar-fill.credits { background: var(--accent); }
+.stats-bar-count.wide { width: 52px; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .stats-credits-cards { grid-template-columns: repeat(2, 1fr); }
+}

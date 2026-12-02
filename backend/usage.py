@@ -19,6 +19,9 @@ went with them (seen 2026-12-02: today's total fell from 5.69 to 2.30 while
 sessions were deleted). Spent is spent, so a file that disappears keeps its
 last totals. The cache is saved to CACHE_FILE so that history survives a
 restart; entries whose days have all left the window are dropped.
+
+Each file also remembers the folder its session ran in (``cwd``), so Stats can
+show credits per project, deleted sessions included.
 """
 from __future__ import annotations
 
@@ -27,11 +30,13 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Callable
 
 WINDOW_DAYS = 35
 
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, dict[str, float]]] = {}
+_cwds: dict[str, str] = {}  # file key -> session folder, "" when unknown
 _loaded = False
 CACHE_FILE: Path | None = None  # set by the app; None keeps the cache in memory only
 
@@ -47,6 +52,9 @@ def _load() -> None:
         return
     for key, (mtime, days) in (raw.get("files") or {}).items():
         _cache.setdefault(key, (float(mtime), {d: float(c) for d, c in days.items()}))
+    for key, cwd in (raw.get("cwds") or {}).items():
+        if isinstance(cwd, str):
+            _cwds.setdefault(key, cwd)
 
 
 def _save() -> None:
@@ -54,7 +62,10 @@ def _save() -> None:
         return
     try:
         tmp = CACHE_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"files": {k: [m, d] for k, (m, d) in _cache.items()}}))
+        tmp.write_text(json.dumps({
+            "files": {k: [m, d] for k, (m, d) in _cache.items()},
+            "cwds": {k: v for k, v in _cwds.items() if k in _cache},
+        }))
         tmp.replace(CACHE_FILE)
     except OSError:
         pass
@@ -129,8 +140,13 @@ def _files(sessions_dir: Path, v3_session_dirs: list[Path]) -> list[tuple[Path, 
     return files
 
 
-def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None = None) -> dict[str, float]:
-    """Credits per local day over the last WINDOW_DAYS, all sessions summed."""
+def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None = None,
+            cwd_of: Callable[[Path, str], str] | None = None) -> dict[str, float]:
+    """Credits per local day over the last WINDOW_DAYS, all sessions summed.
+
+    *cwd_of(path, fmt)* names the folder of a session file; it is called when
+    a file with credits is read, and for files cached before folders were kept.
+    """
     now = time.time() if now is None else now
     cutoff = now - WINDOW_DAYS * 86400
     first_day = datetime.fromtimestamp(cutoff).date().isoformat()
@@ -151,10 +167,17 @@ def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None =
             if not hit or hit[0] != mtime:
                 _cache[key] = (mtime, days_v1(path) if fmt == "v1" else days_v3(path))
                 changed = True
+            if cwd_of and key not in _cwds and _cache[key][1]:
+                try:
+                    _cwds[key] = cwd_of(path, fmt) or ""
+                except Exception:
+                    _cwds[key] = ""
+                changed = True
         # Files that are gone keep their totals; only history older than the
         # window is forgotten.
         for key in [k for k, (_, days) in _cache.items() if not any(d >= first_day for d in days)]:
             del _cache[key]
+            _cwds.pop(key, None)
             changed = True
         for _, days in _cache.values():
             for day, c in days.items():
@@ -162,6 +185,19 @@ def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None =
         if changed:
             _save()
     return totals
+
+
+def per_cwd(since_day: str) -> dict[str, float]:
+    """Credits per session folder from *since_day* (ISO date) on, from the
+    cache that the last per_day call left. Unknown folders count under ""."""
+    out: dict[str, float] = {}
+    with _lock:
+        for key, (_, days) in _cache.items():
+            c = sum(v for d, v in days.items() if d >= since_day)
+            if c:
+                cwd = _cwds.get(key, "")
+                out[cwd] = out.get(cwd, 0.0) + c
+    return out
 
 
 def summary(days: dict[str, float], now: float | None = None) -> dict:

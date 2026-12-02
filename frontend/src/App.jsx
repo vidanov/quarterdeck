@@ -46,6 +46,7 @@ import DetailPanel from './components/DetailPanel'
 import CollectionsPanel from './components/CollectionsPanel'
 import { CardReply, SessionCard, AttentionBar, sortRows, useRowKeys } from './components/SessionGrid'
 import StacksView from './components/StacksView'
+import StatsCredits from './components/StatsCredits'
 import Sidebar from './components/Sidebar'
 import { IconMenu, IconPlus, IconChevronDown, IconChevronRight, IconChevronLeft, IconSidebar } from './components/Icons'
 import { QuickCreate, CommandBar, PaletteBar, NewSessionLauncher, OrganizePanel } from './components/Launcher'
@@ -2434,6 +2435,8 @@ export default function App() {
                   <div className="stat-label">Messages (recent 100)</div>
                 </div>
               </div>
+
+              <StatsCredits onOpenFolder={(cwd) => settingsApi.openFolder(cwd)} />
 
               <div className="stats-section">
                 <h3 className="stats-title">Top Projects (by messages)</h3>

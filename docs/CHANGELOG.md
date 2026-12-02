@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Credits in Stats
+
+**What** (`StatsCredits.jsx`, `App.jsx`, `shell.css`): Stats opens with a Credits section: today, the last 7 days, this calendar month and the last 30 days; a bar per day for the last 30 days (hover for the figure, today in solid green); and the 30-day credits of the top 10 projects (a click opens the folder). It covers fixed windows and does not follow the period buttons, because the backend keeps only 35 days of credit history.
+
+**Backend** (`backend/usage.py`, `GET /api/usage/detail`): the usage cache now also stores each session file's folder, taken from the archive index (or the session metadata) when a file with credits is read, and saved in `usage-days.json`. A deleted session keeps its folder with its credits, so the per-project figures include it; credits of files cached before this change, whose file is already gone, count under "Unknown folder". Projects are grouped by the same rule as Top Projects (`_project_of`, lifted out of the stats route). Measured: 339 credits over 30 days, 222 of them in one project. Tests: `test_credits_per_folder_keep_deleted_sessions`.
+
 ### Stats opens at once; bigger text
 
 **Stats** (`backend/api.py`): `/api/stats` parsed all 5199 V1 session json files (65 MB) and the 100 newest transcripts on every request: 11-12 s per call, while it held the GIL. It now reads session metadata from the archive index (re-read only when a file's mtime or size changes) and caches per-transcript message and tool counts the same way: about 1 s warm in isolation, 2-5 s inside the running server. The route answers from the last result for the same period; a result older than 60 s is refreshed in a background thread, so the next visit shows it. A cache hit takes about 0.2 s. The 45 s launch warm-up computes the All Time figures, so a cold start (about 25 s) does not land on the user. Tests: `TestStats`.

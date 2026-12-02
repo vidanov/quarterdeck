@@ -35,6 +35,7 @@ def _v3(path: Path, turns):
 
 def setup_function():
     usage._cache.clear()
+    usage._cwds.clear()
     usage._loaded = True  # no saved cache in these tests
 
 
@@ -101,6 +102,33 @@ def test_a_deleted_session_keeps_its_credits(tmp_path):
         usage._cache.clear()
         usage._loaded = False
         assert sum(usage.per_day(cli, []).values()) == 5.0
+    finally:
+        usage.CACHE_FILE = None
+        usage._loaded = False
+
+
+def test_credits_per_folder_keep_deleted_sessions(tmp_path):
+    usage.CACHE_FILE = tmp_path / "usage-days.json"
+    usage._loaded = False
+    try:
+        cli = tmp_path / "cli"
+        cli.mkdir()
+        _v1(cli / "a.json", [(_utc_noon(0), 4.0)])
+        _v1(cli / "b.json", [(_utc_noon(1), 1.0)])
+        _v1(cli / "c.json", [(_utc_noon(0), 2.0)])
+        folders = {"a": "/work/one", "b": "/work/two", "c": "/work/one"}
+        cwd_of = lambda path, fmt: folders[path.stem]
+        usage.per_day(cli, [], cwd_of=cwd_of)
+        week_ago = (datetime.now().date() - timedelta(days=6)).isoformat()
+        assert usage.per_cwd(week_ago) == {"/work/one": 6.0, "/work/two": 1.0}
+        today = datetime.now().date().isoformat()
+        assert usage.per_cwd(today) == {"/work/one": 6.0}
+        (cli / "a.json").unlink()
+        usage._cache.clear()
+        usage._cwds.clear()
+        usage._loaded = False
+        usage.per_day(cli, [], cwd_of=cwd_of)
+        assert usage.per_cwd(week_ago) == {"/work/one": 6.0, "/work/two": 1.0}
     finally:
         usage.CACHE_FILE = None
         usage._loaded = False

@@ -9163,6 +9163,21 @@ def _stats_jsonl_counts(path: Path, mtime: float, size: int) -> dict:
     return result
 
 
+def _project_of(cwd: str) -> tuple[str | None, str | None]:
+    """(project name, project folder) for a session folder, for Stats."""
+    if "/PROJECTS/" in cwd:
+        parts = cwd.split("/")
+        idx = parts.index("PROJECTS")
+        for i in range(idx + 1, min(idx + 4, len(parts))):
+            if parts[i] not in ("PERSONAL", "PORSCHE", "ACTUAL", "RESEARCH", ""):
+                return parts[i], "/".join(parts[:i+1])
+    elif "Obsidian" in cwd:
+        return "Obsidian Vault", cwd
+    elif cwd:
+        return Path(cwd).name, cwd
+    return None, None
+
+
 _stats_results: dict[tuple, dict] = {}
 _stats_results_lock = threading.Lock()
 _stats_refreshing: set[tuple] = set()
@@ -9244,18 +9259,7 @@ def _compute_stats(period: str = "all", date_from: str = "", date_to: str = ""):
     empty_sessions = []
     day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
-    def extract_project(cwd):
-        if "/PROJECTS/" in cwd:
-            parts = cwd.split("/")
-            idx = parts.index("PROJECTS")
-            for i in range(idx + 1, min(idx + 4, len(parts))):
-                if parts[i] not in ("PERSONAL", "PORSCHE", "ACTUAL", "RESEARCH", ""):
-                    return parts[i], "/".join(parts[:i+1])
-        elif "Obsidian" in cwd:
-            return "Obsidian Vault", cwd
-        elif cwd:
-            return Path(cwd).name, cwd
-        return None, None
+    extract_project = _project_of
 
     # Metadata comes from the archive index, which re-reads a session file only
     # when its mtime or size changed. Reading all 5000+ files took about 4 s.
@@ -10309,15 +10313,56 @@ _usage_result_lock = threading.Lock()
 usage_mod.CACHE_FILE = STATE_DIR / "usage-days.json"
 
 
+def _usage_cwd_of(path: Path, fmt: str) -> str:
+    """Folder of the session that owns a V1 json or a V3 messages.jsonl."""
+    sid = path.stem if fmt == "v1" else path.parent.name
+    entry = _archive_index.get(sid)
+    if entry:
+        return entry.get("cwd") or ""
+    meta = read_metadata(sid) if fmt == "v1" else v3mod.read_metadata(sid)
+    return (meta or {}).get("cwd") or ""
+
+
+def _usage_days() -> dict[str, float]:
+    with _usage_result_lock:
+        if _usage_result.get("days") is not None and time.time() - _usage_result.get("ts", 0) < 60:
+            return _usage_result["days"]
+        days = usage_mod.per_day(SESSIONS_DIR, [d for _, d in v3mod.all_v3_sessions()],
+                                 cwd_of=_usage_cwd_of)
+        _usage_result.update(days=days, ts=time.time())
+        return days
+
+
 @app.get("/api/usage")
 def get_usage():
-    with _usage_result_lock:
-        if _usage_result.get("data") and time.time() - _usage_result.get("ts", 0) < 60:
-            return _usage_result["data"]
-        days = usage_mod.per_day(SESSIONS_DIR, [d for _, d in v3mod.all_v3_sessions()])
-        data = usage_mod.summary(days)
-        _usage_result.update(data=data, ts=time.time())
-        return data
+    return usage_mod.summary(_usage_days())
+
+
+@app.get("/api/usage/detail")
+def get_usage_detail():
+    """Credits for the Stats page: the sidebar summary, the last 30 days one by
+    one, and the 30-day total per project (deleted sessions included)."""
+    from datetime import date, timedelta
+    days = _usage_days()
+    today = date.today()
+    first = today - timedelta(days=29)
+    last30 = [(first + timedelta(days=i)).isoformat() for i in range(30)]
+    projects: dict[str, dict] = {}
+    for cwd, credits in usage_mod.per_cwd(first.isoformat()).items():
+        name, folder = _project_of(cwd) if cwd else (None, None)
+        name = name or "Unknown folder"
+        p = projects.setdefault(name, {"name": name, "cwd": folder or "", "credits": 0.0})
+        p["credits"] += credits
+    top = sorted(projects.values(), key=lambda p: p["credits"], reverse=True)[:10]
+    for p in top:
+        p["credits"] = round(p["credits"], 2)
+        p["cwd_display"] = shorten_path(p["cwd"]) if p["cwd"] else ""
+    return {
+        **usage_mod.summary(days),
+        "last30": [{"day": d, "credits": round(days.get(d, 0.0), 2)} for d in last30],
+        "total30": round(sum(days.get(d, 0.0) for d in last30), 2),
+        "by_project": top,
+    }
 
 
 # --- Archive search ---
