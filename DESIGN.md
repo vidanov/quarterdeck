@@ -9,10 +9,12 @@ Quarterdeck's interface since 2026-12-02: a Claude-style workspace in Quarterdec
 - Needs you is always the first group, always rendered: an amber block listing each session with its action (Blocked, Link lost, No output), or "Nothing is waiting on you." It counts approvals, errors, link-lost sessions and working sessions with no output past the stall limit (`state/attention.js`).
 - Finished sorts by Recent (default), Folder or Status from its header; the same choice drives the home list. Sorted by folder, rows get folder subheads.
 - Main column: the open session fills it. With nothing open it shows the current view. Home (Sessions) leads with Needs you cards, then the prompt box, filters, Working rows and finished rows. With a session maximised, the attention bar floats bottom-left.
-- Session: title bar (status pill, title, actions as drawn icons), a quiet bar with New chat and the transcript/raw/shell toggle, the transcript as one centred column (max 760px), the composer as a floating card at the bottom of that column.
+- Session: title bar (status pill, title, actions as drawn icons), a quiet bar with New chat and the transcript/raw toggle, the transcript as one centred column (max 760px), the composer as a floating card at the bottom of that column.
+- Right pane: three icons at the right end of the session title bar (Session info, Files, Shell) open one tool at a time; the lit icon closes it. Session info comes first: Environment (folder, branch, profile, model and effort), Context (meter, Compact), Session. Files lists one folder level with a breadcrumb. Shell is the per-folder terminal at full pane height, next to the transcript. 360px by default, resizable from 280 to 720px by dragging its left edge (double-click resets); it gives way so the transcript keeps 380px. Open state, tool and width are kept per device. The title bar stretches over the pane and gets a hairline while it is open.
 - Phone (max-width 768px): the sidebar becomes a drawer behind a sticky top bar (menu with a waiting-count badge, title, New session).
+- Phone: the right pane is a bottom sheet (78% high) over a scrim, with its own Session / Files / Shell tabs; the title bar shows only the Session info icon.
 
-Code: `frontend/src/components/Sidebar.jsx`, `frontend/src/shell.css` (layout and restyle, loaded after `App.css`), tokens at the top of `frontend/src/App.css`.
+Code: `frontend/src/components/Sidebar.jsx`, `frontend/src/components/RightPane.jsx`, `frontend/src/shell.css` (layout and restyle, loaded after `App.css`), tokens at the top of `frontend/src/App.css`.
 
 ## Tokens
 
@@ -55,10 +57,11 @@ Drawn SVG in `frontend/src/components/Icons.jsx`: 24-unit grid, round caps, 1.8 
 - 120-260ms, `--ease-out` (cubic-bezier(0.22, 1, 0.36, 1)).
 - Status never moves. Running, waiting and error show as still dots with a soft ring in green, amber or red; finished rows show a grey dot. No spinners, pulses or breathing on status marks.
 - Motion is for feedback on something the user just did: the chat thinking line, the command bar spinner, the mic, cursors.
-- The drawer slides in on phones. `prefers-reduced-motion` turns transitions off.
+- The drawer and the right-pane sheet slide in on phones. `prefers-reduced-motion` turns transitions off.
 
 ## Rules
 
 - Colour only from tokens. New CSS goes in `shell.css` or uses the tokens in `App.css`; no new hex values.
 - Accent marks primary action, selection and running state only. Amber marks what waits for the user.
 - One composer per screen.
+- Data meters (context use) fill in `--info`, turning amber at 50% and red at 75%; accent stays for action and running state.

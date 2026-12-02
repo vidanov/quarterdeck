@@ -1065,3 +1065,239 @@ body.sb-resizing { cursor: col-resize; user-select: none; -webkit-user-select: n
 @media (max-width: 768px) {
   .sb-resize { display: none; }
 }
+
+/* ── Right pane ────────────────────────────────────────────────────────────
+   One tool at a time (Session info, Files, Shell), opened from the icons at
+   the right end of the session header. It hangs inside the detail panel: the
+   panel makes room with padding, the header stretches over it, and the pane
+   sits below the header (its height arrives as --dh-h). Phones get a sheet. */
+.detail-rp-tools {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 4px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}
+.detail-rp-btn.active { background: var(--selected); color: var(--text-strong); }
+
+.detail-panel.rp-open,
+.has-detail .detail-panel.rp-open:not(.detail-expanded) { padding-right: var(--rp-w, 360px); }
+.detail-panel.rp-open > .detail-header {
+  margin-right: calc(-1 * var(--rp-w, 360px));
+  border-bottom: 1px solid var(--border);
+}
+
+.rp {
+  position: absolute;
+  top: var(--dh-h, 54px);
+  right: 0;
+  bottom: 0;
+  width: var(--rp-w, 360px);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  z-index: 5;
+}
+.rp-scrim { display: none; }
+.rp-head { display: none; }
+.rp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.rp-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 24px; }
+
+/* Resize handle over the pane's left border, like .sb-resize. */
+.rp-resize {
+  position: absolute;
+  top: 0; bottom: 0; left: -4px;
+  width: 7px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+}
+.rp-resize::after {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0; left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.12s var(--ease-out);
+}
+.rp-resize:hover::after,
+.rp-resize:focus-visible::after,
+body.rp-resizing .rp-resize::after { background: var(--accent); }
+.rp-resize:focus-visible { outline: none; }
+body.rp-resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+/* xterm and the transcript would otherwise swallow pointer moves mid-drag. */
+body.rp-resizing iframe,
+body.rp-resizing .xterm-pane { pointer-events: none; }
+
+/* Sections */
+.rp-section + .rp-section { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.rp-h { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text-strong); letter-spacing: 0; }
+.rp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.rp-row-icon { flex: none; display: grid; place-items: center; color: var(--text-dim); }
+.rp-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-strong { color: var(--text-strong); }
+.rp-dim { color: var(--text-dim); }
+.rp-warn { color: var(--yellow); }
+.rp-mono { font-family: var(--font-mono); font-size: 12.5px; }
+.rp-note { margin: 6px 0 0; font-size: 12px; color: var(--text-dim); }
+.rp-pad { padding: 4px 10px; }
+.rp-mini {
+  flex: none;
+  width: 26px; height: 26px;
+  display: inline-grid; place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.rp-mini:hover { background: var(--hover); color: var(--text-strong); }
+.rp-mini.on { color: var(--text-strong); background: var(--selected); }
+.rp-link {
+  border: none;
+  background: none;
+  padding: 2px 4px;
+  font-size: 12.5px;
+  color: var(--info);
+  cursor: pointer;
+  border-radius: 6px;
+}
+.rp-link:hover { background: var(--hover); }
+.rp-ctx-line { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; margin: 2px 0 8px; }
+.rp-meter { height: 6px; border-radius: 999px; background: var(--gray-bg); overflow: hidden; }
+.rp-meter > span { display: block; height: 100%; border-radius: inherit; background: var(--info); }
+.rp-meter.rp-meter-mid > span { background: var(--yellow); }
+.rp-meter.rp-meter-high > span { background: var(--red); }
+
+/* Files */
+.rp-files { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.rp-files-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.rp-crumbs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.rp-crumb-wrap { display: inline-flex; align-items: center; min-width: 0; }
+.rp-crumb-sep { flex: none; color: var(--text-dim); }
+.rp-crumb {
+  min-width: 0;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: none;
+  background: none;
+  padding: 3px 5px;
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+.rp-crumb:hover { background: var(--hover); color: var(--text-strong); }
+.rp-crumb.current { color: var(--text-strong); font-weight: 600; }
+.rp-file-list { padding: 4px 6px 16px; }
+.rp-file { display: flex; align-items: center; border-radius: 8px; }
+.rp-file:hover, .rp-file:focus-within { background: var(--hover); }
+.rp-file-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px;
+  border: none;
+  background: none;
+  text-align: left;
+  font-size: 13.5px;
+  color: var(--text);
+  cursor: pointer;
+  border-radius: 8px;
+}
+.rp-file.dir .rp-file-main { color: var(--text-strong); }
+.rp-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-file-meta { flex: none; font-size: 11.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.rp-file-actions { display: none; gap: 1px; padding-right: 3px; }
+.rp-file:hover .rp-file-actions,
+.rp-file:focus-within .rp-file-actions { display: flex; }
+.rp-file:hover .rp-file-meta,
+.rp-file:focus-within .rp-file-meta { display: none; }
+@media (hover: none) {
+  .rp-file-actions { display: flex; }
+  .rp-file-meta { display: none; }
+}
+
+/* Shell: the panel's shell block, at full pane height. */
+.rp-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.rp-shell .detail-shell-strip { border-bottom: 1px solid var(--border); padding: 6px 10px; }
+
+@media (max-width: 768px) {
+  .detail-panel.rp-open,
+  .has-detail .detail-panel.rp-open:not(.detail-expanded) { padding-right: 0; }
+  .detail-panel.rp-open > .detail-header { margin-right: 0; border-bottom: none; }
+  /* One header button opens the sheet; its tabs switch the tool. */
+  .detail-rp-btn:not(:first-child) { display: none; }
+  .rp {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: min(78dvh, 680px);
+    border-left: none;
+    border-radius: 18px 18px 0 0;
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    z-index: 220;
+    padding-bottom: env(safe-area-inset-bottom);
+    animation: rp-sheet-in 0.26s var(--ease-out);
+  }
+  .rp-scrim { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.32); z-index: 219; }
+  .rp-resize { display: none; }
+  .rp-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 10px 8px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .rp-tabs { flex: 1; min-width: 0; display: flex; gap: 4px; }
+  .rp-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 11px;
+    border: none;
+    border-radius: 9px;
+    background: none;
+    color: var(--text-dim);
+    font-size: 13.5px;
+    cursor: pointer;
+  }
+  .rp-tab.active { background: var(--selected); color: var(--text-strong); }
+  .rp-close { width: 34px; height: 34px; }
+  .rp-file-main { padding: 9px 8px; }
+}
+@keyframes rp-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .rp { animation: none; }
+}

@@ -40,8 +40,16 @@ export default defineConfig(({ command }) => ({
         // Inject the local token so the backend's loopback auth check passes.
         // Without this, dev-mode browser requests get 401 because the browser
         // has no way to call security(1) or the keychain directly.
+        // ws: the shell's xterm talks to /api/pty/.../ws; without this the
+        // upgrade is never forwarded and the terminal stays blank in dev.
+        ws: true,
         configure: (proxy) => {
           proxy.on('proxyReq', (proxyReq) => {
+            if (LOCAL_TOKEN) {
+              proxyReq.setHeader('X-Local-Token', LOCAL_TOKEN)
+            }
+          })
+          proxy.on('proxyReqWs', (proxyReq) => {
             if (LOCAL_TOKEN) {
               proxyReq.setHeader('X-Local-Token', LOCAL_TOKEN)
             }
