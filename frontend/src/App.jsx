@@ -2227,9 +2227,11 @@ export default function App() {
                   its options unfolded — showing both left two "what should the
                   agent do" fields on screen, only one of which was listening. */}
               {launcherOpen ? (
-                <NewSessionLauncher options={options} onDispatch={handleDispatch} initialCwd={launcherCwd} onCancel={() => { setLauncherOpen(false); setLauncherCwd('') }} />
+                <NewSessionLauncher options={options} onDispatch={handleDispatch} initialCwd={launcherCwd} onCancel={() => { setLauncherOpen(false); setLauncherCwd('') }}
+                                    onOpenSession={selectSession} onResumeSession={handleResumeSession} />
               ) : (
-                <QuickCreate onDispatch={handleDispatch} suggestion={cwdSuggestion} sessions={sessions} />
+                <QuickCreate onDispatch={handleDispatch} suggestion={cwdSuggestion} sessions={sessions}
+                             onOpenSession={selectSession} onResumeSession={handleResumeSession} />
               )}
               {/* Focus mode: launcher is hidden but work still needs to start.
                   Clicking + exits focus mode and opens the launcher normally. */}
@@ -2716,7 +2718,8 @@ export default function App() {
               </div>
               {launcherOpen && (
                 <div className="wall-launcher-wrap">
-                  <NewSessionLauncher options={options} onDispatch={handleDispatch} onCancel={() => setLauncherOpen(false)} />
+                  <NewSessionLauncher options={options} onDispatch={handleDispatch} onCancel={() => setLauncherOpen(false)}
+                                      onOpenSession={selectSession} onResumeSession={handleResumeSession} />
                 </div>
               )}
               {shownActiveWithFav.length === 0 ? (

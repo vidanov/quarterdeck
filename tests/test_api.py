@@ -2015,6 +2015,52 @@ class TestSearchIndex:
         assert "sessions" in data
 
 
+class TestArchiveFolderFilter:
+    """GET /api/archive?cwd= — the launcher's "recent in this folder" list."""
+
+    def _write(self, sessions_dir, sid, title, cwd, updated):
+        (sessions_dir / f"{sid}.json").write_text(json.dumps({
+            "session_id": sid, "title": title, "cwd": cwd,
+            "created_at": updated, "updated_at": updated,
+        }))
+
+    def _search(self, sessions_dir, **kw):
+        with patch.object(api, "SESSIONS_DIR", sessions_dir), \
+             patch.object(api.v3mod, "all_v3_sessions", return_value=[]), \
+             patch.object(api.search_mod, "search", return_value=[]):
+            return api.search_archive(**kw)
+
+    def test_only_sessions_in_the_folder_or_below_it(self, tmp_path):
+        d = tmp_path / "sessions"
+        d.mkdir()
+        self._write(d, "f1000000-0000-0000-0000-000000000001", "root", "/work/proj", "2026-01-03T00:00:00Z")
+        self._write(d, "f1000000-0000-0000-0000-000000000002", "sub", "/work/proj/.claude/worktrees/x", "2026-01-02T00:00:00Z")
+        # Shares the prefix as a string, not as a folder: must not match.
+        self._write(d, "f1000000-0000-0000-0000-000000000003", "sibling", "/work/project-b", "2026-01-04T00:00:00Z")
+        self._write(d, "f1000000-0000-0000-0000-000000000004", "other", "/elsewhere", "2026-01-05T00:00:00Z")
+
+        r = self._search(d, cwd="/work/proj/", limit=20)
+        assert [s["title"] for s in r["sessions"]] == ["root", "sub"]
+        assert r["total"] == 2
+
+        r = self._search(d, cwd="/work/proj", q="sub", limit=20)
+        assert [s["title"] for s in r["sessions"]] == ["sub"]
+
+        assert self._search(d, limit=20)["total"] == 4
+
+    def test_changed_session_file_is_read_again(self, tmp_path):
+        d = tmp_path / "sessions"
+        d.mkdir()
+        sid = "f2000000-0000-0000-0000-000000000001"
+        self._write(d, sid, "before", "/work/a", "2026-01-01T00:00:00Z")
+        assert self._search(d, cwd="/work/a")["total"] == 1
+        # kiro-cli rewrites the file when the session moves on; a stale cache
+        # entry would keep it listed under its old folder.
+        self._write(d, sid, "after", "/work/b-longer-path", "2026-01-02T00:00:00Z")
+        assert self._search(d, cwd="/work/a")["total"] == 0
+        assert [s["title"] for s in self._search(d, cwd="/work/b-longer-path")["sessions"]] == ["after"]
+
+
 # ---------------------------------------------------------------------------
 # Duplicate endpoint
 # ---------------------------------------------------------------------------

@@ -10234,6 +10234,7 @@ def get_projects(refresh: bool = False):
 # result serves all callers for 60 s.
 _usage_result: dict = {}
 _usage_result_lock = threading.Lock()
+usage_mod.CACHE_FILE = STATE_DIR / "usage-days.json"
 
 
 @app.get("/api/usage")
@@ -10300,12 +10301,14 @@ def _archive_snapshot() -> list[dict]:
         live: set[str] = set()
         for sid, path, fmt in files:
             try:
-                mtime = path.stat().st_mtime
+                st = path.stat()
             except OSError:
                 continue
+            # mtime and size: two writes inside one clock tick keep the mtime.
+            mtime, size = st.st_mtime, st.st_size
             live.add(sid)
             hit = _archive_index.get(sid)
-            if hit and hit["mtime"] == mtime:
+            if hit and hit["mtime"] == mtime and hit.get("size") == size:
                 continue
             entry = _archive_entry_v1(sid) if fmt == "v1" else _archive_entry_v3(sid)
             if entry is None:
@@ -10313,6 +10316,7 @@ def _archive_snapshot() -> list[dict]:
                 continue
             entry["id"] = sid
             entry["mtime"] = mtime
+            entry["size"] = size
             _archive_index[sid] = entry
         for sid in [k for k in _archive_index if k not in live]:
             del _archive_index[sid]
@@ -10320,8 +10324,11 @@ def _archive_snapshot() -> list[dict]:
 
 
 @app.get("/api/archive")
-def search_archive(q: str = "", limit: int = 50):
+def search_archive(q: str = "", limit: int = 50, cwd: str = ""):
     """Search all sessions (active + done) by title/cwd.
+
+    When *cwd* is given, only sessions started in that folder or one of its
+    subfolders are listed (the launcher's "recent in this folder" list).
 
     When *q* is given, also searches session content via the FTS5 index
     (first 5 user-prompt turns of each session). Content matches are
@@ -10372,7 +10379,11 @@ def search_archive(q: str = "", limit: int = 50):
             row["format"] = "v3"
         return row
 
+    folder = cwd.rstrip("/")
+
     def _hidden(e: dict) -> bool:
+        if folder and not (e["cwd"] == folder or e["cwd"].startswith(folder + "/")):
+            return True
         return any(e["cwd"].startswith(p) for p in HIDDEN_CWD_PREFIXES)
 
     results = []

@@ -13,6 +13,12 @@ Session files only grow, so a file last modified before the window cannot hold
 a turn inside it: only files touched in the last WINDOW_DAYS are read. Each
 file's per-day totals are cached by mtime, so a refresh re-reads only the
 sessions that changed since the last one.
+
+Deleting a session in Quarterdeck removes its files, and the credits it spent
+went with them (seen 2026-12-02: today's total fell from 5.69 to 2.30 while
+sessions were deleted). Spent is spent, so a file that disappears keeps its
+last totals. The cache is saved to CACHE_FILE so that history survives a
+restart; entries whose days have all left the window are dropped.
 """
 from __future__ import annotations
 
@@ -26,6 +32,32 @@ WINDOW_DAYS = 35
 
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, dict[str, float]]] = {}
+_loaded = False
+CACHE_FILE: Path | None = None  # set by the app; None keeps the cache in memory only
+
+
+def _load() -> None:
+    global _loaded
+    _loaded = True
+    if not CACHE_FILE:
+        return
+    try:
+        raw = json.loads(CACHE_FILE.read_text())
+    except (OSError, ValueError):
+        return
+    for key, (mtime, days) in (raw.get("files") or {}).items():
+        _cache.setdefault(key, (float(mtime), {d: float(c) for d, c in days.items()}))
+
+
+def _save() -> None:
+    if not CACHE_FILE:
+        return
+    try:
+        tmp = CACHE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"files": {k: [m, d] for k, (m, d) in _cache.items()}}))
+        tmp.replace(CACHE_FILE)
+    except OSError:
+        pass
 
 
 def _local_day(ts: str) -> str | None:
@@ -101,9 +133,12 @@ def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None =
     """Credits per local day over the last WINDOW_DAYS, all sessions summed."""
     now = time.time() if now is None else now
     cutoff = now - WINDOW_DAYS * 86400
+    first_day = datetime.fromtimestamp(cutoff).date().isoformat()
     totals: dict[str, float] = {}
     with _lock:
-        seen: set[str] = set()
+        if not _loaded:
+            _load()
+        changed = False
         for path, fmt in _files(sessions_dir, v3_session_dirs):
             try:
                 mtime = path.stat().st_mtime
@@ -112,15 +147,20 @@ def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None =
             if mtime < cutoff:
                 continue
             key = str(path)
-            seen.add(key)
             hit = _cache.get(key)
             if not hit or hit[0] != mtime:
-                hit = (mtime, days_v1(path) if fmt == "v1" else days_v3(path))
-                _cache[key] = hit
-            for day, c in hit[1].items():
-                totals[day] = totals.get(day, 0.0) + c
-        for key in [k for k in _cache if k not in seen]:
+                _cache[key] = (mtime, days_v1(path) if fmt == "v1" else days_v3(path))
+                changed = True
+        # Files that are gone keep their totals; only history older than the
+        # window is forgotten.
+        for key in [k for k, (_, days) in _cache.items() if not any(d >= first_day for d in days)]:
             del _cache[key]
+            changed = True
+        for _, days in _cache.values():
+            for day, c in days.items():
+                totals[day] = totals.get(day, 0.0) + c
+        if changed:
+            _save()
     return totals
 
 

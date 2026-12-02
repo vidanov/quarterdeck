@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Recent sessions in the chosen folder, back; credits survive deleted sessions
+
+**Recent in folder** (`Launcher.jsx`, `api/collections.js`, `App.jsx`, `App.css`, `shell.css`, `backend/api.py`): ported from `2f990d3` on `claude/recent-sessions-folder-search-5e50a8`, which never reached this branch or main. A clock button beside the folder chip in the composer (and "Recent" in the full launcher) lists the sessions under that folder and its subfolders: running ones from the live list, then ended ones from the archive, with a filter over title, path and content. A row opens the session; an ended row has ▶ to resume it. `/api/archive` takes `cwd`; the filter matches the folder itself or a path below it, never a sibling that shares the prefix. The index is now keyed by mtime and size. Tests: `TestArchiveFolderFilter` (from that commit). The same branch also has a mic dictation button (`0f93508`, `34d2a87`), not ported.
+
+**Credits of deleted sessions** (`backend/usage.py`): deleting a session removes its files, and its credits left the totals with them; today's figure fell from 5.69 to 2.30 while sessions were deleted. A session whose file is gone now keeps its last day totals, saved in `~/.osa-kiro/usage-days.json` across restarts; entries older than the 35-day window are dropped. Credits of sessions deleted before this change are lost.
+
 ### Credit usage in the sidebar
 
 **Why**: the user wanted an overall usage indicator.

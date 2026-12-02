@@ -2,12 +2,13 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { errorOf } from '../api/client'
 import * as api from '../api/sessions'
 import * as settingsApi from '../api/settings'
+import * as collectionsApi from '../api/collections'
 import { useToast } from '../state/ToastContext'
 import { useSessions } from '../state/SessionsContext'
 import { timeAgo, showPath, STATUS_CONFIG } from '../utils'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import { PasteAttachments } from './PasteAttachments'
-import { IconSend } from './Icons'
+import { IconSend, IconClock } from './Icons'
 
 const QC_HISTORY_KEY = 'quick-create-history'
 const QC_HISTORY_LIMIT = 50
@@ -21,7 +22,107 @@ function readQCHistory() {
   }
 }
 
-function QuickCreate({ onDispatch, suggestion, sessions }) {
+// Sessions started in `cwd` or one of its subfolders: the running ones from the
+// live list, the ended ones from the archive. Lets the user pick up earlier work
+// in a folder instead of starting a fresh session there by reflex.
+const inFolder = (path, folder) => !!path && (path === folder || path.startsWith(folder + '/'))
+const lastSeen = (s) => s.last_activity || s.updated_at || ''
+
+function FolderRecentSessions({ cwd, onOpenSession, onResumeSession, onClose }) {
+  const { sessions } = useSessions()
+  const [query, setQuery] = useState('')
+  const [archived, setArchived] = useState(null)  // null = loading
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const folder = (cwd || '').replace(/\/+$/, '')
+
+  useEffect(() => {
+    if (!folder) return
+    let live = true
+    setFailed(false)
+    setArchived(null)
+    const t = setTimeout(() => {
+      collectionsApi.searchArchiveInFolder(folder, query.trim(), 20)
+        .then(d => { if (live) setArchived(d.sessions || []) })
+        .catch(() => { if (live) { setArchived([]); setFailed(true) } })
+    }, query ? 200 : 0)
+    return () => { live = false; clearTimeout(t) }
+  }, [folder, query, attempt])
+
+  const q = query.trim().toLowerCase()
+  const running = useMemo(() => (sessions || [])
+    .filter(s => inFolder(s.cwd, folder) && !/^(opt-|pending:)/.test(s.id || ''))
+    .filter(s => !q || `${s.name || ''} ${s.title || ''} ${s.cwd || ''}`.toLowerCase().includes(q))
+    .sort((a, b) => lastSeen(b).localeCompare(lastSeen(a))),
+  [sessions, folder, q])
+  const runningIds = useMemo(() => new Set(running.map(s => s.id)), [running])
+  const ended = (archived || []).filter(s => !runningIds.has(s.id))
+
+  if (!folder) return null
+  const folderName = folder.split('/').pop() || '/'
+  // Only the part below the chosen folder is news; the folder itself is in the header.
+  const subPath = (p) => (p && p !== folder ? p.slice(folder.length + 1) : '')
+
+  return (
+    <div className="folder-recent" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); onClose?.() } }}>
+      <div className="folder-recent-head">
+        <span className="folder-recent-title" title={folder}>Recent in <strong>{folderName}</strong></span>
+        <input
+          className="folder-recent-filter"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }}
+          placeholder="Filter…"
+          spellCheck="false"
+          autoComplete="off"
+          autoFocus
+        />
+        {onClose && <button type="button" className="folder-recent-close" onClick={onClose} title="Close">×</button>}
+      </div>
+      <div className="folder-recent-list">
+        {running.map(s => (
+          <button type="button" key={s.id} className="folder-recent-row" onClick={() => onOpenSession?.(s)} title={s.cwd}>
+            <span className="folder-recent-dot" style={{ background: STATUS_CONFIG[s.status]?.color || 'var(--accent)' }} />
+            <span className="folder-recent-name">{s.name || s.title || s.folder || 'Session'}</span>
+            {subPath(s.cwd) && <span className="folder-recent-sub">{subPath(s.cwd)}</span>}
+            <span className="folder-recent-tag">{STATUS_CONFIG[s.status]?.label || s.status || 'active'}</span>
+            <span className="folder-recent-age">{timeAgo(lastSeen(s))}</span>
+          </button>
+        ))}
+        {ended.map(s => (
+          <div key={s.id} className="folder-recent-row-wrap">
+            <button
+              type="button"
+              className="folder-recent-row ended"
+              onClick={() => onOpenSession?.({ id: s.id, title: s.title, cwd: s.cwd, cwd_display: s.cwd_display, status: 'done' })}
+              title={`${s.cwd}\nOpen transcript`}
+            >
+              <span className="folder-recent-dot ended" />
+              <span className="folder-recent-name">{s.title}</span>
+              {subPath(s.cwd) && <span className="folder-recent-sub">{subPath(s.cwd)}</span>}
+              <span className="folder-recent-age">{timeAgo(s.updated_at)}</span>
+            </button>
+            {onResumeSession && (
+              <button type="button" className="folder-recent-resume" onClick={() => onResumeSession(s)} title="Resume this session">▶</button>
+            )}
+          </div>
+        ))}
+        {archived === null && <div className="folder-recent-empty">Looking through ended sessions…</div>}
+        {failed && (
+          <div className="folder-recent-empty">
+            Could not load ended sessions.{' '}
+            <button type="button" className="folder-recent-retry" onClick={() => setAttempt(n => n + 1)}>Retry</button>
+          </div>
+        )}
+        {archived !== null && !failed && running.length === 0 && ended.length === 0 && (
+          <div className="folder-recent-empty">{q ? 'No sessions match.' : 'No sessions in this folder yet.'}</div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function QuickCreate({ onDispatch, suggestion, sessions, onOpenSession, onResumeSession }) {
   const [task, setTask] = useState('')
   const [qcHistory, setQcHistory] = useState(readQCHistory)
   const [qcHistIdx, setQcHistIdx] = useState(-1)
@@ -34,6 +135,7 @@ function QuickCreate({ onDispatch, suggestion, sessions }) {
   const activeSuggestion = liveSuggestion || suggestion
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyIdx, setHistoryIdx] = useState(-1)
+  const [recentOpen, setRecentOpen] = useState(false)
   const inputRef = useRef(null)
   const wrapRef = useRef(null)
   const {
@@ -86,6 +188,9 @@ function QuickCreate({ onDispatch, suggestion, sessions }) {
     })
     setHistoryOpen(false)
   }
+
+  // The folder a launch would land in — and whose earlier sessions "recent" lists.
+  const effectiveCwd = selectedCwd || (activeSuggestion ? activeSuggestion.path : '')
 
   // The folder shown in the prompt prefix
   const activeFolderName = selectedCwd
@@ -210,6 +315,16 @@ function QuickCreate({ onDispatch, suggestion, sessions }) {
           <span className="qc-prefix-folder">{activeFolderName || '~'}</span>
           <span className="qc-prefix-arrow">›</span>
         </button>
+        {effectiveCwd && (onOpenSession || onResumeSession) && (
+          <button
+            type="button"
+            className={`qc-recent-btn${recentOpen ? ' active' : ''}`}
+            onClick={() => { setRecentOpen(v => !v); setFolderOpen(false); setHistoryOpen(false) }}
+            title={`Recent sessions in ${effectiveCwd}`}
+            aria-label="Recent sessions in this folder"
+            aria-expanded={recentOpen}
+          ><IconClock size={16} /></button>
+        )}
 
         {/* Main input */}
         <input
@@ -249,6 +364,15 @@ function QuickCreate({ onDispatch, suggestion, sessions }) {
             </li>
           ))}
         </ul>
+      )}
+
+      {recentOpen && effectiveCwd && (
+        <FolderRecentSessions
+          cwd={effectiveCwd}
+          onOpenSession={onOpenSession}
+          onResumeSession={onResumeSession}
+          onClose={() => setRecentOpen(false)}
+        />
       )}
 
       {/* Folder picker dropdown */}
@@ -713,9 +837,10 @@ function AttentionBar({ sessions, selectedId, onPick }) {
   )
 }
 
-function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd }) {
+function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenSession, onResumeSession }) {
   const [task, setTask] = useState('')
   const [cwd, setCwd] = useState(initialCwd || '')
+  const [recentOpen, setRecentOpen] = useState(false)
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
   // Remembered across launches: picking an agent is a deliberate choice, and
@@ -894,6 +1019,14 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd }) {
               : 'Pick folder'}
           </button>
         )}
+        {(cwd || suggested?.path) && (onOpenSession || onResumeSession) && (
+          <button type="button" className={`launcher-cancel${recentOpen ? ' active' : ''}`}
+                  onClick={() => setRecentOpen(v => !v)}
+                  title={`Recent sessions in ${cwd || suggested?.path}`}
+                  aria-expanded={recentOpen}>
+            <IconClock size={14} /> Recent
+          </button>
+        )}
         <select className="launcher-select" value={agent} onChange={(e) => chooseAgent(e.target.value)}
                 title={agentTitle}>
           <option value="">
@@ -928,6 +1061,14 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd }) {
         <button type="button" className="launcher-cancel" onClick={onCancel}>Cancel</button>
         <button className="dispatch-btn" type="submit" disabled={!task.trim()}>▶ Launch</button>
       </div>
+      {recentOpen && (cwd || suggested?.path) && (
+        <FolderRecentSessions
+          cwd={cwd || suggested?.path}
+          onOpenSession={onOpenSession}
+          onResumeSession={onResumeSession}
+          onClose={() => setRecentOpen(false)}
+        />
+      )}
       {showPre && (
         <input
           className="launcher-input launcher-pre"

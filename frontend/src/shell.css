@@ -1334,3 +1334,23 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 .sb-usage-bar { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: color-mix(in srgb, var(--accent) 35%, transparent); }
 .sb-usage-bar-today { background: var(--accent); }
 .sb-usage-sub { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* Recent sessions in the chosen folder (composer and launcher). */
+.qc-recent-btn {
+  align-self: center;
+  width: 32px; height: 32px;
+  padding: 0;
+  margin-right: 2px;
+  justify-content: center;
+  border: none;
+  border-right: none;
+  border-radius: 10px;
+  color: var(--text-dim);
+  opacity: 1;
+}
+.qc-recent-btn:hover { background: var(--hover); color: var(--text-strong); }
+.qc-recent-btn.active { background: var(--accent-bg); color: var(--accent); }
+.launcher-cancel svg { vertical-align: -2px; margin-right: 3px; }
+.folder-recent { background: var(--surface); box-shadow: var(--shadow-md); }
+.folder-recent-row, .folder-recent-name { color: var(--text); }
+.folder-recent-age, .folder-recent-sub, .folder-recent-empty { font-size: 12px; color: var(--text-dim); }
