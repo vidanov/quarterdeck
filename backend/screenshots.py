@@ -100,6 +100,18 @@ def start(path: str = "") -> dict:
     p = Path(folder).expanduser()
     if not p.is_dir():
         return {"error": f"Not a directory: {folder}"}
+    # A folder under ~/Documents, ~/Desktop or ~/Downloads is privacy-protected.
+    # A new build has a new code signature, so macOS asks again, and open()
+    # blocks until the user answers. watchdog's FSEvents emitter makes that
+    # open() call while holding the GIL, which froze the whole backend at
+    # startup (blank window, port never opened). os.listdir blocks with the GIL
+    # released, so ask here first; the watcher starts only once access is known.
+    try:
+        os.listdir(p)
+    except PermissionError:
+        return {"error": f"No access to {folder}: allow Quarterdeck in System Settings, Privacy & Security, Files and Folders"}
+    except OSError as exc:
+        return {"error": f"Cannot read {folder}: {exc}"}
 
     stop()  # stop any existing watcher first
 

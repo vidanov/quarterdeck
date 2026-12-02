@@ -16,6 +16,8 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 **Needs you** (`Sidebar.jsx`): the group shows only when something waits; the "Nothing is waiting on you." line is gone.
 
+**Blank window after every install** (`backend/screenshots.py`, `backend/api.py`): the screenshots watcher folder (`~/Documents/Monosnap`) is privacy-protected. Each build has a new code signature, so macOS asks for Documents access again, and `open()` waits for the answer. watchdog's FSEvents emitter makes that call while holding the GIL, so every backend thread stopped inside startup: the port never opened and the window stayed blank. A sample of the stuck process showed `watchdog_add_watch > FSEventStreamCreate > watch_all_parents > open` with all other threads in `take_gil`. The watcher now starts in its own thread and first lists the folder with `os.listdir`, which waits with the GIL released; it reports missing access instead of hanging.
+
 **No logo or name in the sidebar** (`Sidebar.jsx`, `shell.css`): they took a row and repeated the window title. The top row is now a 48px spacer under the toolbar; on phones it holds the close button.
 
 ### Resizable sidebar

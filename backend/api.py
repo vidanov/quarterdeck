@@ -146,11 +146,16 @@ async def lifespan(_app: FastAPI):
     stop_thread = threading.Thread(target=_auto_advance_loop, daemon=True)
     stop_thread.start()
 
-    # Start screenshot watcher if a folder is configured
+    # Start screenshot watcher if a folder is configured. In a thread: a folder
+    # under ~/Documents can wait on a macOS access prompt, and startup must not.
     if screenshots.configured_path():
-        r = screenshots.start()
-        if r.get("ok"):
-            print(f"[deck] screenshots watcher started: {r.get('watching')}")
+        def _start_screenshots():
+            r = screenshots.start()
+            if r.get("ok"):
+                print(f"[deck] screenshots watcher started: {r.get('watching')}")
+            elif r.get("error"):
+                print(f"[deck] screenshots watcher not started: {r['error']}")
+        threading.Thread(target=_start_screenshots, daemon=True, name="screenshots-start").start()
 
     # Auto-restart remote serving if it was running before (flag set by remote/start).
     # This ensures remote access survives an app restart without needing a LaunchAgent
