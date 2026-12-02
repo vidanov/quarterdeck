@@ -19,7 +19,7 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: var(--sb-w, 264px) minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
@@ -1033,4 +1033,35 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   background: var(--surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
+}
+
+/* Sidebar resize handle: a thin hit area over the sidebar's right border.
+   The border itself darkens to accent while hovered or dragged. */
+.sb-resize {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--sb-w, 264px) - 3px);
+  width: 6px;
+  z-index: 135;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sb-resize::after {
+  content: '';
+  position: absolute;
+  top: 0; bottom: 0; left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.12s var(--ease-out);
+}
+.sb-resize:hover::after,
+.sb-resize:focus-visible::after,
+body.sb-resizing .sb-resize::after { background: var(--accent); }
+.sb-resize:focus-visible { outline: none; }
+/* While dragging: no text selection, and the cursor stays put even when the
+   pointer runs ahead of the handle. */
+body.sb-resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+@media (max-width: 768px) {
+  .sb-resize { display: none; }
 }

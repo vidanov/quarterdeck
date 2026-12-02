@@ -55,6 +55,11 @@ import { useProfiles } from './hooks/useProfiles'
 import { usePasteAttachments } from './hooks/usePasteAttachments'
 import { timeAgo, showPath, STATUS_CONFIG, loadHistoryFromPrefs } from './utils'
 
+const SB_MIN_W = 200
+const SB_MAX_W = 420
+const SB_DEFAULT_W = 264
+const clampSidebarWidth = (w) => Math.round(Math.min(SB_MAX_W, Math.max(SB_MIN_W, w)))
+
 function ProfilePill({ visibleSessionIds, onProfileSwitch, onCurrentProfile }) {
   const notify = useToast()
   const [open, setOpen] = useState(false)
@@ -511,6 +516,46 @@ export default function App() {
   const [sidebarHidden, setSidebarHidden] = useState(() => {
     try { return localStorage.getItem('sidebar-hidden') === '1' } catch { return false }
   })
+  // Sidebar width: drag its right edge, arrow keys on the handle, double-click
+  // to reset. Kept per device, like the hidden state.
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    try {
+      const v = parseInt(localStorage.getItem('sidebar-width'), 10)
+      return v >= SB_MIN_W && v <= SB_MAX_W ? v : SB_DEFAULT_W
+    } catch { return SB_DEFAULT_W }
+  })
+  const commitSidebarWidth = useCallback((w) => {
+    const c = clampSidebarWidth(w)
+    setSidebarWidth(c)
+    try { localStorage.setItem('sidebar-width', String(c)) } catch { /* private window */ }
+  }, [])
+  const startSidebarResize = (e) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const handle = e.currentTarget
+    handle.setPointerCapture?.(e.pointerId)
+    document.body.classList.add('sb-resizing')
+    // The sidebar starts at the window's left edge, so its width is the
+    // pointer's x.
+    const move = (ev) => setSidebarWidth(clampSidebarWidth(ev.clientX))
+    const up = (ev) => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', up)
+      handle.removeEventListener('pointercancel', up)
+      document.body.classList.remove('sb-resizing')
+      commitSidebarWidth(ev.clientX)
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', up)
+    handle.addEventListener('pointercancel', up)
+  }
+  const onSidebarResizeKey = (e) => {
+    const step = e.shiftKey ? 40 : 10
+    if (e.key === 'ArrowLeft') { e.preventDefault(); commitSidebarWidth(sidebarWidth - step) }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); commitSidebarWidth(sidebarWidth + step) }
+    else if (e.key === 'Home') { e.preventDefault(); commitSidebarWidth(SB_MIN_W) }
+    else if (e.key === 'End') { e.preventDefault(); commitSidebarWidth(SB_MAX_W) }
+  }
   const toggleSidebar = useCallback(() => {
     setSidebarHidden(v => {
       try { localStorage.setItem('sidebar-hidden', v ? '0' : '1') } catch { /* private window */ }
@@ -1858,7 +1903,17 @@ export default function App() {
   }, [toggleSidebar])
 
   return (
-    <div className={`app ${sidebarHidden ? 'app-sb-hidden' : ''}`}>
+    <div className={`app ${sidebarHidden ? 'app-sb-hidden' : ''}`}
+         style={{ '--sb-w': `${sidebarWidth}px` }}>
+      {!sidebarHidden && (
+        <div className="sb-resize" role="separator" aria-orientation="vertical"
+             aria-label="Sidebar width" aria-valuemin={SB_MIN_W} aria-valuemax={SB_MAX_W}
+             aria-valuenow={sidebarWidth} tabIndex={0}
+             title="Drag to resize, double-click to reset"
+             onPointerDown={startSidebarResize}
+             onDoubleClick={() => commitSidebarWidth(SB_DEFAULT_W)}
+             onKeyDown={onSidebarResizeKey} />
+      )}
       <div className="app-nav" role="toolbar" aria-label="Navigation">
         <button type="button" onClick={toggleSidebar}
                 title={sidebarHidden ? 'Show sidebar (⌘\\)' : 'Hide sidebar (⌘\\)'}

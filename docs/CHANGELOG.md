@@ -6,6 +6,10 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Resizable sidebar
+
+**App.jsx, shell.css**: drag the sidebar's right edge to set its width, 200 to 420px. Double-click the edge to go back to 264px. With the edge focused, ←/→ move it 10px (Shift: 40px) and Home/End jump to the limits. The width is kept per device in `localStorage` (`sidebar-width`) and drives the grid through `--sb-w`. The edge shows an accent line while hovered or dragged. Phones keep the fixed-width drawer.
+
 ### Fixes from using the installed build
 
 **"Backend not reachable" flashed on blips** (`state/SessionsContext.jsx`): one failed session poll raised the banner at once, so a backend reload, a slow tmux call or the Mac waking up showed it for a moment. The banner now waits until polls have failed for 8 seconds (a timer raises it on schedule, since polls back off while failing) and clears on the next good poll.
