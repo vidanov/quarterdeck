@@ -862,6 +862,8 @@ export default function App() {
     collectionsApi.getStats({ period: p, from: from_ || statsFrom, to: to_ || statsTo })
       .then(d => setStats(d)).catch(() => {})
   }
+  // The view is restored on reload; Stats then has nothing loaded yet.
+  useEffect(() => { if (view === 'stats' && !stats) loadStats() }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
   // Model / effort / command lists come from the backend so the UI never
   // offers a value kiro-cli would reject.
   useEffect(() => {
@@ -2242,7 +2244,9 @@ export default function App() {
               source={collectionSource}
               onChangeSource={changeCollectionSource}
             />
-          )}          {view === 'stats' && stats && (
+          )}
+          {view === 'stats' && !stats && <div className="empty">Loading stats…</div>}
+          {view === 'stats' && stats && (
             <div className="stats-panel">
               <div className="stats-period-bar">
                 {['7d', '30d', '90d', 'all'].map(p => (

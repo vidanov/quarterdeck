@@ -865,3 +865,16 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   .settings-label { flex-basis: 100%; }
 }
 .settings-panel select, .settings-select { min-width: 240px; max-width: 100%; }
+.review-sort { align-self: center; }
+.list-sort-btn {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 9px;
+  cursor: pointer;
+}
+.list-sort-btn:hover { background: var(--hover); color: var(--text-strong); }
+.list-sort-btn.active { background: var(--surface); border-color: var(--border); color: var(--text-strong); box-shadow: var(--shadow-sm); }

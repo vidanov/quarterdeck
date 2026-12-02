@@ -1,0 +1,60 @@
+# Design
+
+Quarterdeck's interface since 2026-12-02: a Claude-style workspace in Quarterdeck green on cool stone neutrals. Direction "C" of three mockups the user reviewed.
+
+## Layout
+
+- Left sidebar, 264px: wordmark, New session, the four views (Sessions, Collections, Stats, Stacks), then every live session in three groups: Needs you, Working, Recent (first 30, "Show all" for the rest). Profile, Snapshot and Settings sit in the footer.
+- Main column: the open session fills it. With nothing open it shows the current view. Home (Sessions) leads with the prompt box, then filters, waiting/working cards and finished rows.
+- Session: title bar (status pill, title, actions as drawn icons), a quiet bar with New chat and the transcript/raw/shell toggle, the transcript as one centred column (max 760px), the composer as a floating card at the bottom of that column.
+- Phone (max-width 768px): the sidebar becomes a drawer behind a sticky top bar (menu with a waiting-count badge, title, New session).
+
+Code: `frontend/src/components/Sidebar.jsx`, `frontend/src/shell.css` (layout and restyle, loaded after `App.css`), tokens at the top of `frontend/src/App.css`.
+
+## Tokens
+
+Defined once per theme in `App.css`; light follows the OS, `data-theme` on `<html>` forces either.
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--bg` | #f7f7f4 | #17191c | page ground |
+| `--side` | #efefea | #121417 | sidebar |
+| `--surface` | #ffffff | #1f2225 | cards, composer, menus |
+| `--gray-bg` | #efefeb | #26292d | quiet fills, user message bubble |
+| `--hover` / `--selected` | ink at 4.5% / 7.5% | white at 4.5% / 8% | row states |
+| `--border` / `--border-strong` | ink 11% / 19% | white 9% / 16% | hairlines, inputs |
+| `--text-strong` / `--text` / `--text-dim` | #121417 / #2b2e33 / #686c73 | #f1f3f5 / #d2d5d9 / #9095a0 | titles / body / meta |
+| `--accent` | #17803d | #3fbf6f | primary action, selection, running |
+| `--yellow` | #a15c07 | #e3a63f | waiting for the user |
+| `--red` | #c4321f | #f06a5c | errors, destructive |
+| `--info` | #2f62c9 | #7ea6f2 | links, secondary data |
+
+Older names (`--gray-bg`, `--accent-bg`, `--yellow-bg`, `--red-bg`, `--on-accent`) stay and follow the theme. Status colours in `utils.js` `STATUS_CONFIG` are token references, so inline styles follow the theme too.
+
+## Type
+
+- UI: system sans (`--font-ui`, SF Pro on macOS). One family for labels, body and data.
+- Wordmark only: system serif (`--font-brand`, New York on macOS).
+- Code, paths, tool names: `--font-mono` (SF Mono).
+- Sizes: body 14px, sidebar rows 13.5px, meta 11.5-12.5px, session title 15.5px, Settings heading 22px. Chat text follows the user's S/M/L/XL setting through `--chat-font-size`.
+
+## Shape and depth
+
+- Radii: rows 8-9px, cards and panels 14px, composer and prompt box 18px, pills 999px.
+- Shadows: `--shadow-sm` on resting cards, `--shadow-md` on the composer and prompt box, `--shadow-lg` on menus, the drawer and the maximised panel.
+
+## Icons
+
+Drawn SVG in `frontend/src/components/Icons.jsx`: 24-unit grid, round caps, 1.8 stroke, `currentColor`. Use these for new controls instead of Unicode glyphs.
+
+## Motion
+
+- 120-260ms, `--ease-out` (cubic-bezier(0.22, 1, 0.36, 1)).
+- Running sessions breathe a soft ring on their sidebar dot; waiting sessions hold a static amber ring.
+- The drawer slides in on phones. `prefers-reduced-motion` turns the breathing and transitions off.
+
+## Rules
+
+- Colour only from tokens. New CSS goes in `shell.css` or uses the tokens in `App.css`; no new hex values.
+- Accent marks primary action, selection and running state only. Amber marks what waits for the user.
+- One composer per screen.

@@ -4,6 +4,20 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-02
+
+### New Claude-style interface: sidebar, centred transcript, floating composer
+
+**Why**: the old layout was a dashboard: a header of stat pills and Snapshot/+/gear buttons, view tabs, a wide session grid and a narrow detail panel on the right. Reading a transcript meant a 480px column, and the user asked for a look closer to the Claude apps. Three mockups were shown; the user chose "Quarterdeck green" (Claude layout, cool stone neutrals, the app's green accent).
+
+**Layout** (`App.jsx`, new `components/Sidebar.jsx`): the header and view tabs are replaced by a left sidebar with New session, the four views, and every live session grouped as Needs you, Working and Recent. The open session fills the main column; with none open, the column shows the current view. Profile, Snapshot and Settings moved to the sidebar footer. On phones the sidebar is a drawer behind a sticky top bar whose menu button carries the waiting count.
+
+**Detail panel** (`DetailPanel.jsx`, `shell.css`): the transcript is one centred column (max 760px), user messages sit in a soft bubble and replies run as plain text. The composer is a floating card with Send and Queue inside it. The per-session tab strip is hidden because the sidebar lists the same sessions; its New chat button and the transcript/raw/shell toggle stay, and the × close is always shown. Header glyphs (☆ ⤢ ⋯ ✕) are drawn SVG icons (`components/Icons.jsx`).
+
+**Colour** (`App.css`, `utils.js`): new tokens for light and dark (stone neutrals, green accent, amber for waiting). About 750 hard-coded slate, blue and white values in `App.css` now read tokens, so dark mode no longer shows white boxes, and `STATUS_CONFIG` colours are token references. Rules and values are in `DESIGN.md`; product context in `PRODUCT.md`.
+
+**Also**: Stats shows "Loading stats…" and loads itself when the app reopens on that view (it was blank). Settings is one centred column with tabs that scroll sideways on a phone instead of widening the page.
+
 ## 2026-12-01
 
 ### One sessions view instead of Card and List
