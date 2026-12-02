@@ -973,7 +973,7 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 .app-nav {
   position: fixed;
   top: 12px;
-  left: 10px;
+  left: 12px;
   z-index: 140;
   display: flex;
   gap: 2px;
@@ -990,8 +990,10 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 .app-nav button:hover:not(:disabled) { background: var(--hover); color: var(--text-strong); }
 .app-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .app-nav button:disabled { opacity: 0.35; cursor: default; }
-.sb-brand { padding-left: 112px; padding-top: 15px; min-height: 30px; }
-.sb-wordmark { font-size: 17px; }
+/* The toolbar owns the top row; the brand gets its own row below it,
+   aligned with the nav icons rather than squeezed beside the arrows. */
+.sb-brand { padding: 52px 18px 8px; }
+.sb-wordmark { font-size: 18px; }
 .sb-logo { width: 20px; height: 20px; }
 
 /* Sidebar hidden: the main column takes the full width and keeps the
@@ -1005,7 +1007,7 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 
 @media (max-width: 768px) {
   .app-nav { display: none; }
-  .sb-brand { padding-left: 16px; }
+  .sb-brand { padding: 16px 16px 10px; }
   .app.app-sb-hidden .sidebar { visibility: visible; }
   .app.app-sb-hidden .main-layout:not(.has-detail) { padding-top: 0; }
   .app.app-sb-hidden .detail-header,
@@ -1016,3 +1018,19 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
    ring on the card instead of a green box nested in it. */
 .qc-bar .qc-input:focus, .qc-bar .qc-input:focus-visible { outline: none; }
 .qc-bar:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }
+
+/* Profile menu: the pill sits in the sidebar footer, so the menu opens
+   upward and left-aligned, inside the sidebar instead of off its bottom. */
+.sb-foot .profile-pill-wrap { position: relative; }
+.sb-foot .profile-dropdown {
+  top: auto;
+  bottom: calc(100% + 8px);
+  left: 0;
+  right: auto;
+  width: 240px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}

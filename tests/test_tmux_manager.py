@@ -698,3 +698,31 @@ class TestResumeEngine:
         argv = self._argv(tmp_path, "1f16cee7-612f-4944-9a31-f664553b5e94", "v2")
         i = argv.index("--agent-engine")
         assert argv[i + 1] == "v2"
+
+
+class TestResumeRace:
+    """Two resumes of one id inside the 1s session-list cache: the second
+    used to fail with tmux's "duplicate session" although the session the
+    user asked for was running."""
+
+    def _spawn(self, tmp_path, error):
+        def fake_tmux(*args, **kwargs):
+            if args[0] == "new-session":
+                raise tm.TmuxError(error)
+            return ""
+        with patch.object(tm, "MANAGED_FILE", tmp_path / "m.json"), \
+             patch.object(tm, "list_tmux_sessions", return_value=[]), \
+             patch.object(tm, "tmux_available", return_value=True), \
+             patch.object(tm, "PRE_SPAWN_HOOKS", []), \
+             patch.object(tm, "_tmux", side_effect=fake_tmux):
+            return tm.spawn(str(tmp_path), resume_id="sess_62d69b6e")
+
+    def test_duplicate_session_on_resume_counts_as_running(self, tmp_path):
+        r = self._spawn(tmp_path, "tmux new-session ...: duplicate session: kiro-sess_62d69b6e")
+        assert r["ok"] and r["already_running"]
+        assert r["tmux"] == "kiro-sess_62d69b6e"
+
+    def test_other_tmux_errors_still_fail(self, tmp_path):
+        r = self._spawn(tmp_path, "tmux new-session timed out")
+        assert not r["ok"]
+        assert "timed out" in r["error"]

@@ -597,7 +597,7 @@ export default function CollectionsPanel({
             />
             {archiveError && (
               <div className="archive-error" role="alert">
-                Search failed: {archiveError}
+                {archiveError}
               </div>
             )}
             <div className="archive-list">

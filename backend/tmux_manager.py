@@ -940,6 +940,9 @@ def spawn(
         _tmux("new-session", "-d", "-s", name,
               "-x", str(DEFAULT_COLS), "-y", str(DEFAULT_ROWS),
               *env_args, "-c", target_cwd, *argv)
+        # The session list is cached for a second; without this, a second
+        # resume inside that second still saw no session and tried again.
+        invalidate_session_cache()
         # Keep dead panes so a kiro-cli crash is diagnosable instead of silent.
         _tmux("set-option", "-t", name, "remain-on-exit", "on", check=False)
         # resize() flips `window-size` to manual, which would leave a real
@@ -948,6 +951,13 @@ def spawn(
         _tmux("set-hook", "-t", name, "client-attached",
               "set-option -w window-size latest", check=False)
     except TmuxError as e:
+        if resume_id and "duplicate session" in str(e):
+            # Another resume of the same id got there first (a double click,
+            # or the cached list above was a second stale). The session the
+            # caller asked for is running, which is what resume means.
+            invalidate_session_cache()
+            return {"ok": True, "session_id": resume_id, "tmux": name,
+                    "resumed": True, "already_running": True}
         return {"ok": False, "error": str(e)}
 
     root_pid = pane_pid(name)

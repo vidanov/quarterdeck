@@ -29,7 +29,7 @@ export const removeFavourite = (id) => postJSON('/api/favourites/remove', { id }
 export const purgeStalesFavourites = () => postJSON('/api/favourites/purge-stale', {})
 
 export const searchArchive = (query, limit = 50) =>
-  getJSON(`/api/archive?q=${encodeURIComponent(query)}&limit=${limit}`)
+  getJSON(`/api/archive?q=${encodeURIComponent(query)}&limit=${limit}`, 60000)
 
 // The scan walks every session file and takes tens of seconds, so the result is
 // cached server-side. Strict, because this is the one view that reports an HTTP

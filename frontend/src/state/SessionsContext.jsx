@@ -23,10 +23,19 @@ const NOTIFY_MS = 5000
 const KILL_HIDE_MS = 60000
 // How long a dispatched ghost waits for its spawn to show up in the list.
 const GHOST_WAIT_MS = 30000
+// A single failed poll is usually a blip: the backend restarting after a code
+// change, a slow tmux call, the Mac waking up. The banner waits until polls
+// have failed for this long, so it only appears for a real outage.
+const ERROR_BANNER_DELAY_MS = 8000
 
 export function SessionsProvider({ children }) {
   const [sessions, setSessions] = useState([])
   const [error, setError] = useState(null)
+  // When polls started failing, and the timer that raises the banner if they
+  // keep failing. Cleared by the next successful poll.
+  const failingSince = useRef(0)
+  const failMessage = useRef(null)
+  const bannerTimer = useRef(null)
   const [loaded, setLoaded] = useState(false)  // true after first successful fetch
   const [notifiedIds, setNotifiedIds] = useState(new Set())
   const [ackedIds, setAckedIds] = useState(new Set())
@@ -128,6 +137,9 @@ export function SessionsProvider({ children }) {
         })) return prev
         return next
       })
+      failingSince.current = 0
+      clearTimeout(bannerTimer.current)
+      bannerTimer.current = null
       setError(null)
       setLoaded(true)
       const newNotified = new Set()
@@ -182,9 +194,21 @@ export function SessionsProvider({ children }) {
       return newSessions
     })
     .catch(err => {
-      setError(err.status === 503 ? 'Sessions are refreshing. Retrying…'
+      failMessage.current = err.status === 503 ? 'Sessions are refreshing. Retrying…'
         : ['TimeoutError', 'AbortError'].includes(err.name) ? 'Backend is slow to respond. Retrying…'
-        : 'Backend not reachable')
+        : 'Backend not reachable'
+      const now = Date.now()
+      if (!failingSince.current) failingSince.current = now
+      if (now - failingSince.current >= ERROR_BANNER_DELAY_MS) {
+        setError(failMessage.current)
+      } else if (!bannerTimer.current) {
+        // Polls back off while failing, so do not rely on the next one
+        // arriving in time: raise the banner on schedule if still failing.
+        bannerTimer.current = setTimeout(() => {
+          bannerTimer.current = null
+          if (failingSince.current) setError(failMessage.current)
+        }, ERROR_BANNER_DELAY_MS - (now - failingSince.current))
+      }
       return []
     }), [])
 

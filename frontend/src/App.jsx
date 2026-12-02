@@ -30,7 +30,7 @@ export class AppErrorBoundary extends React.Component {
   }
 }
 
-import { errorOf } from './api/client'
+import { errorOf, isTimeout } from './api/client'
 import * as api from './api/sessions'
 import * as settingsApi from './api/settings'
 import * as collectionsApi from './api/collections'
@@ -1433,7 +1433,10 @@ export default function App() {
       })
       .catch(err => {
         if (seq !== archiveSeq.current) return
-        setArchiveResults([]); setArchiveTotal(0); setArchiveError(err.message || 'Search failed')
+        // A timeout keeps what is on screen: an empty list would read as
+        // "nothing matches", which is not what happened.
+        if (isTimeout(err)) { setArchiveError('Search took too long. Try again, or narrow it down.'); return }
+        setArchiveResults([]); setArchiveTotal(0); setArchiveError(err.message ? `Search failed: ${err.message}` : 'Search failed')
       })
   }
 

@@ -4,7 +4,7 @@ Quarterdeck's interface since 2026-12-02: a Claude-style workspace in Quarterdec
 
 ## Layout
 
-- Top-left toolbar, fixed: Hide/Show sidebar (⌘\\), Back (⌘[), Forward (⌘]). Same spot with the sidebar shown or hidden; the wordmark shares its row. Hidden on phones.
+- Top-left toolbar, fixed: Hide/Show sidebar (⌘\\), Back (⌘[), Forward (⌘]). Same spot with the sidebar shown or hidden. The logo and wordmark sit on their own row below it, aligned with the nav icons. Hidden on phones.
 - Left sidebar, 264px: wordmark, New session, the four views (Sessions, Collections, Stats, Stacks), then every live session in three groups: Needs you, Working, Finished (first 30, "Show all" for the rest). Profile, Snapshot and Settings sit in the footer.
 - Needs you is always the first group, always rendered: an amber block listing each session with its action (Blocked, Link lost, No output), or "Nothing is waiting on you." It counts approvals, errors, link-lost sessions and working sessions with no output past the stall limit (`state/attention.js`).
 - Finished sorts by Recent (default), Folder or Status from its header; the same choice drives the home list. Sorted by folder, rows get folder subheads.

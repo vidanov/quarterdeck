@@ -6,6 +6,18 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Fixes from using the installed build
+
+**"Backend not reachable" flashed on blips** (`state/SessionsContext.jsx`): one failed session poll raised the banner at once, so a backend reload, a slow tmux call or the Mac waking up showed it for a moment. The banner now waits until polls have failed for 8 seconds (a timer raises it on schedule, since polls back off while failing) and clears on the next good poll.
+
+**Resume failed with "duplicate session"** (`backend/tmux_manager.py`): `spawn` checks for an existing tmux session through a list cached for one second. A second resume of the same id inside that second (a double click, a retry) saw no session and ran `tmux new-session` again, which tmux refuses. That error on a resume now means the session is already running and returns success, and the cache is invalidated after every `new-session`. Tests in `tests/test_tmux_manager.py` (`TestResumeRace`).
+
+**"Search failed: Fetch is aborted"** (`api/client.js`, `api/collections.js`, `App.jsx`, `CollectionsPanel.jsx`): every GET has a 20s deadline, and archive search on a cold cache takes longer, so WebKit aborted it and the raw message showed. Archive search now gets 60s; a timeout keeps the current results and says "Search took too long. Try again, or narrow it down."
+
+**Profile menu clipped** (`shell.css`): the menu opened below the pill, which now sits in the sidebar footer, so it fell off the window. It opens upward, left-aligned, inside the sidebar.
+
+**Brand row** (`shell.css`): the wordmark sat squeezed beside the back/forward arrows. The toolbar keeps the top row; logo and name have their own row below, aligned with the nav icons.
+
 ### Sidebar toggle, back and forward; no moving status icons
 
 **Why**: the user asked for the Claude app's top-left controls and found the moving icons distracting.

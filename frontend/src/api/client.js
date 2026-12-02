@@ -40,16 +40,22 @@ export const errorOf = (body) => (body && typeof body === 'object' && body.error
 // happened, so those are left to finish.
 const READ_TIMEOUT_MS = 20000
 
-const readSignal = () => {
+const readSignal = (ms = READ_TIMEOUT_MS) => {
   if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
-    return AbortSignal.timeout(READ_TIMEOUT_MS)
+    return AbortSignal.timeout(ms)
   }
   const controller = new AbortController()
-  setTimeout(() => controller.abort(), READ_TIMEOUT_MS)
+  setTimeout(() => controller.abort(), ms)
   return controller.signal
 }
 
-export const getJSON = (path) => fetch(`${API}${path}`, { signal: readSignal() }).then(json)
+// `timeoutMs` for the few reads known to run long (archive search scans every
+// transcript on a cold cache).
+export const getJSON = (path, timeoutMs) => fetch(`${API}${path}`, { signal: readSignal(timeoutMs) }).then(json)
+
+// A read that hit its deadline. WebKit reports it as "Fetch is aborted",
+// Chrome as "signal timed out"; neither means anything to the user.
+export const isTimeout = (err) => ['TimeoutError', 'AbortError'].includes(err?.name)
 
 // Turns a non-2xx into a throw. Only for callers that report HTTP failure to
 // the user; every other endpoint reports refusal in the body — see errorOf.
