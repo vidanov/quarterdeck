@@ -1395,16 +1395,30 @@ export default function App() {
       .finally(() => refreshBurst([800, 2500, 5000]))
   }
 
-  const handleResumeSession = (session) => {
-    unmarkKilling(session.id)  // ended a moment ago? show it again at once
-    api.resumeSession(session.id)
+  // Resume, say so, and open the session once the list shows it. Restore in
+  // Collections used to fire the request and ignore the answer: an error was
+  // silent, and a success left the user in Collections with nothing to see.
+  const [openWhenListed, setOpenWhenListed] = useState(null)
+  useEffect(() => {
+    if (!openWhenListed) return
+    const s = sessions.find(x => x.id === openWhenListed.id)
+    if (s) { setOpenWhenListed(null); changeView('active'); selectSession(s); return }
+    if (Date.now() - openWhenListed.at > 20000) setOpenWhenListed(null)
+  }, [sessions, openWhenListed]) // eslint-disable-line react-hooks/exhaustive-deps
+  const resumeAndOpen = (id, { onNotFound } = {}) => {
+    unmarkKilling(id)  // ended a moment ago? show it again at once
+    notify('Resuming…')
+    return api.resumeSession(id)
       .then(d => {
-        if (d.error) notify(`Resume failed: ${d.error}`, 'error')
-        else notify('Session resumed under tmux')
+        if (d.error && onNotFound && d.error.includes('not found')) return onNotFound()
+        if (d.error) { notify(`Resume failed: ${d.error}`, 'error'); return }
+        notify(d.already_running ? 'Already running' : 'Session resumed')
+        setOpenWhenListed({ id, at: Date.now() })
       })
       .catch(() => notify('Resume failed: backend unreachable', 'error'))
       .finally(() => refreshBurst([800, 2500, 5000]))
   }
+  const handleResumeSession = (session) => resumeAndOpen(session.id)
 
   const handleBranchSession = (sessionId) => {
     api.branchSession(sessionId)
@@ -1438,10 +1452,7 @@ export default function App() {
     }
   }
 
-  const handleRestore = (sessionId) => {
-    api.resumeSession(sessionId)
-      .then(() => refreshBurst([3000]))
-  }
+  const handleRestore = (sessionId) => resumeAndOpen(sessionId)
 
   const handleRestoreAll = (snap) => {
     if (!snap || snap.sessions.length === 0) return
@@ -1567,21 +1578,14 @@ export default function App() {
     }
   }
 
-  const handleLaunchFavourite = (fav) => {
-    api.resumeSession(fav.id)
-      .then(d => {
-        if (d.error && d.error.includes('not found')) {
-          // Session no longer exists — start a fresh session in the same cwd
-          return api.dispatch({ cwd: fav.cwd })
-            .then(r => {
-              if (r.error) notify(`Launch failed: ${r.error}`, 'error')
-              else refreshBurst([1000, 3000])
-            })
-        }
-        if (d.error) notify(`Resume failed: ${d.error}`, 'error')
-        else refreshBurst([3000])
-      })
-  }
+  const handleLaunchFavourite = (fav) => resumeAndOpen(fav.id, {
+    // Session no longer exists: start a fresh session in the same folder.
+    onNotFound: () => api.dispatch({ cwd: fav.cwd })
+      .then(r => {
+        if (r.error) notify(`Launch failed: ${r.error}`, 'error')
+        else refreshBurst([1000, 3000])
+      }),
+  })
 
   // The backend refuses to delete a live session, and says so in a 200 body.
   // Resolves to the id when the session really is gone, null when it is not, so

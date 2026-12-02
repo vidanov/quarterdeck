@@ -6,6 +6,16 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-02
 
+### Archive search in a third of a second; lighter ground; quieter sidebar
+
+**Slow app, search not working** (`backend/api.py`): `/api/archive` parsed every session file on each request, 5345 V1 json files (1.6 GB) plus the V3 sessions, and read `names.json` once per file. Requests took 18 to 34 seconds. Nine ran at once, held the GIL and starved the tmux polls: 899 "tmux list-sessions timed out" lines and 500s on `/api/sessions`, while tmux itself answered in 0.05 s. An index now keeps title, cwd and dates per file, keyed by mtime. A search stats the files and re-reads only changed ones, under one lock, so concurrent searches share one refresh. Renames from `names.json` are applied per request. The index is built at startup next to the projects cache. Measured: 7.7 s cold once, then 0.27 to 0.35 s per search.
+
+**Resume opens the session** (`App.jsx`): Resume, Restore and favourite launch share `resumeAndOpen`. It says "Resuming…", reports the result or the error, and opens the session as soon as it shows up in the list (up to 20 s).
+
+**Contrast** (`App.css`): light theme ground `#fcfcfa` (was `#f7f7f4`), sidebar `#f3f3ef`, text `#1f2226`, dim text `#575b62`. Dim text on the ground goes from 4.9:1 to 6.6:1. Collections lists use 12 to 14px type (`shell.css`).
+
+**Needs you** (`Sidebar.jsx`): the group shows only when something waits; the "Nothing is waiting on you." line is gone.
+
 ### Resizable sidebar
 
 **App.jsx, shell.css**: drag the sidebar's right edge to set its width, 200 to 420px. Double-click the edge to go back to 264px. With the edge focused, ←/→ move it 10px (Shift: 40px) and Home/End jump to the limits. The width is kept per device in `localStorage` (`sidebar-width`) and drives the grid through `--sb-w`. The edge shows an accent line while hovered or dragged. Phones keep the fixed-width drawer.

@@ -889,7 +889,6 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
   border: 1px solid transparent;
 }
 .sb-needs .sb-group-head { padding-top: 8px; }
-.sb-needs:not(.sb-needs-on) .sb-group-needs { color: var(--text-dim); }
 .sb-needs-on {
   background: var(--yellow-bg);
   border-color: color-mix(in srgb, var(--yellow) 28%, transparent);
@@ -898,7 +897,6 @@ body { color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased;
 .sb-needs-on .sb-row:hover { background: color-mix(in srgb, var(--yellow) 10%, transparent); }
 .sb-needs-on .sb-row-on { background: color-mix(in srgb, var(--yellow) 16%, transparent); }
 .sb-needs-on .sb-row-time { color: var(--yellow); font-weight: 550; }
-.sb-needs-calm { font-size: 12.5px; color: var(--text-dim); padding: 0 8px 2px; margin: 0; }
 .sb-dot-stalled { background: var(--yellow); opacity: 1; box-shadow: 0 0 0 3px var(--yellow-bg); border-radius: 2px; }
 
 /* Finished list: sort right in its header. */
@@ -1065,3 +1063,14 @@ body.sb-resizing { cursor: col-resize; user-select: none; -webkit-user-select: n
 @media (max-width: 768px) {
   .sb-resize { display: none; }
 }
+
+/* Collections: secondary text (paths, dates, counts, small buttons) was 10-11px
+   and hard to read. 12px is the floor here; titles go to 14px. */
+.archive-row-title { font-size: 14px; }
+.archive-row-cwd, .archive-row-date, .snapshot-time-sub, .scan-btn,
+.stats-delete-all, .stats-select-all, .stats-delete-all.small,
+.projects-refresh, .hot-project-stats, .hot-project-time, .project-expand,
+.project-stats, .project-time, .projects-age, .coll-expand, .coll-count,
+.coll-meta-date, .coll-start-btn, .coll-add-cwd, .add-to-coll-btn,
+.add-to-coll-loading, .add-to-coll-empty, .coll-member-cwd,
+.coll-member-missing-hint { font-size: 12px; }

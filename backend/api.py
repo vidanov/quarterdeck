@@ -172,6 +172,10 @@ async def lifespan(_app: FastAPI):
             get_projects()
         except Exception:
             pass
+        try:
+            _archive_snapshot()
+        except Exception:
+            pass
     threading.Thread(target=_warm_projects_cache, daemon=True, name="projects-warmup").start()
     threading.Thread(target=_sessions_bg_refresh, daemon=True, name="sessions-bg-refresh").start()
 
@@ -10178,6 +10182,77 @@ def get_projects(refresh: bool = False):
 
 
 # --- Archive search ---
+# The archive holds thousands of session files (5345 V1 json files, 1.6 GB, on
+# the author's Mac). Reading and parsing every one on every search took 18-34 s
+# per request, held the GIL, and starved the tmux polls into timeouts. The index
+# keeps the few fields search needs per file, keyed by mtime, so a search only
+# stats the files and re-reads the ones that changed. One lock: concurrent
+# searches wait for one refresh instead of each scanning the disk.
+_archive_index_lock = threading.Lock()
+_archive_index: dict[str, dict] = {}
+
+
+def _archive_entry_v1(session_id: str) -> dict | None:
+    meta = read_metadata(session_id)
+    if not meta:
+        return None
+    # Title without the deck rename: renames live in names.json and are applied
+    # per request, so a rename shows up without the session file changing.
+    title = meta.get("title") or ""
+    if not title:
+        prompt = get_full_prompt(session_id)
+        title = prompt[:200] if prompt else ""
+    return {
+        "title": clean_title(title or "Untitled", session_id) or "Untitled",
+        "cwd": meta.get("cwd") or "",
+        "created_at": meta.get("created_at", ""),
+        "updated_at": meta.get("updated_at", ""),
+        "format": "v1",
+    }
+
+
+def _archive_entry_v3(session_id: str) -> dict | None:
+    meta = v3mod.read_metadata(session_id)
+    if not meta:
+        return None
+    return {
+        "title": meta.get("title") or "Untitled",
+        "cwd": meta.get("cwd") or "",
+        "created_at": meta.get("created_at", ""),
+        "updated_at": meta.get("updated_at", ""),
+        "format": "v3",
+    }
+
+
+def _archive_snapshot() -> list[dict]:
+    """Every archived session, newest file first, refreshed by mtime."""
+    files: list[tuple[str, Path, str]] = [
+        (f.stem, f, "v1") for f in SESSIONS_DIR.glob("*.json")
+    ]
+    files += [(sid, d / "session.json", "v3") for sid, d in v3mod.all_v3_sessions()]
+    with _archive_index_lock:
+        live: set[str] = set()
+        for sid, path, fmt in files:
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            live.add(sid)
+            hit = _archive_index.get(sid)
+            if hit and hit["mtime"] == mtime:
+                continue
+            entry = _archive_entry_v1(sid) if fmt == "v1" else _archive_entry_v3(sid)
+            if entry is None:
+                _archive_index.pop(sid, None)
+                continue
+            entry["id"] = sid
+            entry["mtime"] = mtime
+            _archive_index[sid] = entry
+        for sid in [k for k in _archive_index if k not in live]:
+            del _archive_index[sid]
+        return sorted(_archive_index.values(), key=lambda e: e["mtime"], reverse=True)
+
+
 @app.get("/api/archive")
 def search_archive(q: str = "", limit: int = 50):
     """Search all sessions (active + done) by title/cwd.
@@ -10190,11 +10265,9 @@ def search_archive(q: str = "", limit: int = 50):
     if not SESSIONS_DIR.exists():
         return {"sessions": [], "total": 0}
 
-    json_files = sorted(
-        SESSIONS_DIR.glob("*.json"),
-        key=lambda f: f.stat().st_mtime,
-        reverse=True,
-    )
+    entries = _archive_snapshot()
+    by_id = {e["id"]: e for e in entries}
+    names = _load_names()
 
     q_lower = q.lower()
     favs = {f["id"] for f in _load_favourites()}
@@ -10215,18 +10288,26 @@ def search_archive(q: str = "", limit: int = 50):
         except Exception:
             fts_ids = []
 
-    def _make_row(session_id: str, meta: dict) -> dict:
-        title = clean_title(meta_title(meta) or "Untitled", session_id) or "Untitled"
-        cwd = meta.get("cwd") or ""
-        return {
-            "id": session_id,
+    def _title(e: dict) -> str:
+        return names.get(e["id"]) or e["title"]
+
+    def _make_row(e: dict) -> dict:
+        title = _title(e)
+        row = {
+            "id": e["id"],
             "title": (title[:80] + "…" if len(title) > 80 else title),
-            "cwd": cwd,
-            "cwd_display": shorten_path(cwd),
-            "created_at": meta.get("created_at", ""),
-            "updated_at": meta.get("updated_at", ""),
-            "is_favourite": session_id in favs,
+            "cwd": e["cwd"],
+            "cwd_display": shorten_path(e["cwd"]),
+            "created_at": e["created_at"],
+            "updated_at": e["updated_at"],
+            "is_favourite": e["id"] in favs,
         }
+        if e["format"] == "v3":
+            row["format"] = "v3"
+        return row
+
+    def _hidden(e: dict) -> bool:
+        return any(e["cwd"].startswith(p) for p in HIDDEN_CWD_PREFIXES)
 
     results = []
     seen: set[str] = set()
@@ -10234,69 +10315,25 @@ def search_archive(q: str = "", limit: int = 50):
 
     # 1. FTS5 content matches (ranked best-first)
     for sid in fts_ids:
-        if sid in seen or sid in active_ids:
-            continue
-        meta = read_metadata(sid)
-        if not meta:
-            continue
-        cwd = meta.get("cwd") or ""
-        if any(cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+        e = by_id.get(sid)
+        if not e or sid in seen or sid in active_ids or _hidden(e):
             continue
         seen.add(sid)
         total_matches += 1
         if len(results) < limit:
-            results.append(_make_row(sid, meta))
+            results.append(_make_row(e))
 
-    # 2. Title/cwd substring matches (original behaviour)
-    for json_file in json_files:
-        session_id = json_file.stem
-        if session_id in seen or session_id in active_ids:
+    # 2. Title/cwd substring matches, V1 and V3, newest file first
+    for e in entries:
+        sid = e["id"]
+        if sid in seen or (e["format"] == "v1" and sid in active_ids) or _hidden(e):
             continue
-        meta = read_metadata(session_id)
-        if not meta:
+        if q_lower and q_lower not in _title(e).lower() and q_lower not in e["cwd"].lower():
             continue
-        title = clean_title(meta_title(meta) or "Untitled", session_id) or "Untitled"
-        cwd = meta.get("cwd") or ""
-        if any(cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
-            continue
-        if q_lower and q_lower not in title.lower() and q_lower not in cwd.lower():
-            continue
-        seen.add(session_id)
+        seen.add(sid)
         total_matches += 1
         if len(results) < limit:
-            results.append(_make_row(session_id, meta))
-
-    # Include V3 sessions in archive
-    v3_sessions_all = sorted(
-        v3mod.all_v3_sessions(),
-        key=lambda t: (t[1] / "session.json").stat().st_mtime if (t[1] / "session.json").exists() else 0,
-        reverse=True,
-    )
-    for v3_id, _ in v3_sessions_all:
-        if v3_id in seen:
-            continue
-        meta = v3mod.read_metadata(v3_id)
-        if not meta:
-            continue
-        title = meta.get("title") or "Untitled"
-        cwd = meta.get("cwd") or ""
-        if any(cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
-            continue
-        if q_lower and q_lower not in title.lower() and q_lower not in cwd.lower():
-            continue
-        seen.add(v3_id)
-        total_matches += 1
-        if len(results) < limit:
-            results.append({
-                "id": v3_id,
-                "title": (title[:80] + "…" if len(title) > 80 else title),
-                "cwd": cwd,
-                "cwd_display": shorten_path(cwd),
-                "created_at": meta.get("created_at", ""),
-                "updated_at": meta.get("updated_at", ""),
-                "is_favourite": v3_id in favs,
-                "format": "v3",
-            })
+            results.append(_make_row(e))
 
     # FTS5 results are already ranked; only sort title/cwd-only results by date
     if not fts_ids:

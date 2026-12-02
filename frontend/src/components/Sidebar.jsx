@@ -79,15 +79,16 @@ export default function Sidebar({
         </nav>
 
         <div className="sb-list">
-          {/* Always first and always present, so the eye has one fixed place
-              to check: empty, it says so; full, it is the loudest thing here. */}
-          <section className={`sb-group sb-needs ${needsYou.length ? 'sb-needs-on' : ''}`} aria-label="Needs you">
-            <h2 className="sb-group-head sb-group-needs"><span>Needs you</span>{needsYou.length > 0 && <span>{needsYou.length}</span>}</h2>
-            {needsYou.length === 0 && <p className="sb-needs-calm">Nothing is waiting on you.</p>}
-            {needsYou.map(({ s, a }) => (
-              <Row key={s.id} s={s} a={a} kind="needs" selected={selectedId === s.id} onSelect={pick} />
-            ))}
-          </section>
+          {/* First whenever something waits on the user, and the loudest
+              thing here; absent when nothing does. */}
+          {needsYou.length > 0 && (
+            <section className="sb-group sb-needs sb-needs-on" aria-label="Needs you">
+              <h2 className="sb-group-head sb-group-needs"><span>Needs you</span><span>{needsYou.length}</span></h2>
+              {needsYou.map(({ s, a }) => (
+                <Row key={s.id} s={s} a={a} kind="needs" selected={selectedId === s.id} onSelect={pick} />
+              ))}
+            </section>
+          )}
           {working.length > 0 && (
             <section className="sb-group">
               <h2 className="sb-group-head"><span>Working</span><span>{working.length}</span></h2>
