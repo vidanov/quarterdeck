@@ -16,14 +16,19 @@ def fresh_approval():
     for f in os.listdir(d): os.remove(f"{d}/{f}")
     open(f"{d}/a1b2c3d4e5f6", "w").write(f"{sid}:a1b2c3d4e5f6:execute_bash:" + json.dumps(
         {"command": "alembic upgrade head --sql | psql $STAGING_DB", "summary": "Apply the migration to the staging database"}))
-fresh_approval()
+
+if os.environ.get("NOGATE"):
+    # Screens for scenes that are not about approvals: no held tool call.
+    for f in os.listdir(f"{FAKE}/.osa-kiro/approvals"): os.remove(f"{FAKE}/.osa-kiro/approvals/{f}")
+else:
+    fresh_approval()
 INIT = """
 try { ['session-view-mode','session-view-mode-desktop','session-view-mode-mobile','session-view-mode-flat'].forEach(k=>localStorage.setItem(k,'cards'));
       localStorage.setItem('chat-font-size','medium'); } catch(e) {}
 """
 
 def shot(pg, name, full=False):
-    pg.wait_for_timeout(900)
+    pg.wait_for_timeout(int(os.environ.get("SHOT_WAIT", "900")))
     # Privacy: the fake HOME lives under a temp path that names the real user. Show it as "~".
     pg.evaluate("""(home) => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         let n; while ((n = w.nextNode())) if (n.nodeValue.includes(home)) n.nodeValue = n.nodeValue.split(home).join('~');

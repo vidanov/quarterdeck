@@ -17,7 +17,7 @@ Needs: Python 3.12 with `kokoro-onnx soundfile scipy pillow playwright numpy`, G
 
 1. Fake home: start four `sleep 14400` processes and run `python demo-data/make_fakehome.py <fakehome> <pid> <pid> <pid> <pid>`. Create tmux sessions `kiro-<id>` for the four live sessions on a private tmux socket (`TMUX_TMPDIR=/tmp/qdp`) and list them in `<fakehome>/.osa-kiro/managed.json`, so they show as managed.
 2. Dev backend: `HOME=<fakehome> TMUX_TMPDIR=/tmp/qdp DECK_DEV=1 venv/bin/uvicorn backend.api:app --port 19451`, with `frontend/dist` built.
-3. Screens: `FAKEHOME=<fakehome> python capture.py <outdir> home2 billing mobile foldermenu modelmenu stats collections stackview sidechat settings dark phone`, then copy the PNGs to `assets/`.
+3. Screens: `FAKEHOME=<fakehome> python capture.py <outdir> home2 billing` gives the two screens with a held tool call (scenes 01 and 02). For every other scene, capture with no pending approval: `NOGATE=1 SHOT_WAIT=3500 FAKEHOME=<fakehome> python capture.py <outdir2> home2 billing mobile foldermenu modelmenu stats collections stackview sidechat dark phone`. Copy the PNGs to `assets/`, the clean `home2` and `billing` as `home_clear.png` and `billing_clear.png`.
 4. Audio: `python tts.py`, `python build.py timeline`, `python music.py`.
 5. Check frames: `python build.py preview scene:cue:0.9 scene:-0.3`, then look at `prev/sheet*.png`.
 6. Render: `python build.py render <part> 3` for parts 0, 1, 2 in parallel, then encode with the ffmpeg command in `encode.sh`.
