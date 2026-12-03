@@ -28,6 +28,13 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="docs/assets/quarterdeck-promo.mp4">
+    <img src="docs/assets/quarterdeck-promo-poster.png" alt="Play the 90-second tour of Quarterdeck" width="640"/>
+  </a><br/>
+  <sub><a href="docs/assets/quarterdeck-promo.mp4">Watch the 90-second tour</a> (MP4, 11 MB, with subtitles)</sub>
+</p>
+
 ## Why this exists
 
 Kiro CLI runs one agent per terminal. Once you have a dozen of them across several projects, three things go wrong:
