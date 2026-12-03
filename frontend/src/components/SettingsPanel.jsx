@@ -9,6 +9,7 @@ import * as sessionsApi from '../api/sessions'
 import { useToast } from '../state/ToastContext'
 import { useProfiles } from '../hooks/useProfiles'
 import { useConfirm } from '../state/ConfirmContext'
+import { machineHealth } from './StatsCredits'
 
 function copyText(text) {
   if (navigator.clipboard && window.isSecureContext) {
@@ -1614,6 +1615,113 @@ function ProfileSettings() {
   )
 }
 
+// Kiro sessions on other machines (a server, another Mac) are mirrored over
+// SSH every 10 minutes, so their credits show in Stats and the sidebar total.
+function RemoteMachinesSettings() {
+  const notify = useToast()
+  const confirm = useConfirm()
+  const [machines, setMachines] = React.useState(null)
+  const [host, setHost] = React.useState('')
+  const [label, setLabel] = React.useState('')
+  const [busy, setBusy] = React.useState('')
+
+  const load = React.useCallback(() => {
+    settingsApi.getRemoteMachines().then(d => setMachines(d.machines || [])).catch(() => setMachines([]))
+  }, [])
+  React.useEffect(() => { load() }, [load])
+
+  const sync = (h) => {
+    setBusy(h || '*')
+    settingsApi.syncRemoteMachines(h)
+      .then(d => {
+        const bad = (d.results || []).filter(r => !r.ok)
+        notify(bad.length ? `Sync failed: ${bad[0].error}` : 'Synced', bad.length ? 'error' : 'success')
+      })
+      .catch(() => notify('Sync failed', 'error'))
+      .finally(() => { setBusy(''); load() })
+  }
+
+  const save = (list, after) => settingsApi.saveRemoteMachines(list.map(m => ({ host: m.host, label: m.label })))
+    .then(d => {
+      if (d.detail || d.error) throw new Error(d.detail || d.error)
+      setMachines(list)
+      after?.()
+    })
+    .catch(e => notify(e.message || 'Could not save', 'error'))
+
+  const add = () => {
+    const h = host.trim()
+    if (!h) return
+    if ((machines || []).some(m => m.host === h)) { notify('Already in the list', 'error'); return }
+    save([...(machines || []), { host: h, label: label.trim() }], () => {
+      setHost(''); setLabel('')
+      sync(h)
+    })
+  }
+
+  const remove = async (m) => {
+    const ok = await confirm(`Remove ${m.label || m.host}?`,
+      'Its mirrored sessions are deleted from this Mac and its credits leave the totals. Nothing changes on the machine.',
+      'Remove')
+    if (ok) save(machines.filter(x => x.host !== m.host))
+  }
+
+  if (machines === null) return null
+  return (
+    <>
+      <h3 className="settings-title">Kiro on other machines</h3>
+      <p className="cleanup-hint">
+        Credits spent by kiro-cli on a server or another Mac count here too. Add the
+        machine as an SSH host from <code>~/.ssh/config</code> that connects without a
+        password prompt. Every 10 minutes Quarterdeck copies its session files changed
+        in the last 35 days (read only) and checks that the machine reaches the internet.
+      </p>
+      {machines.length > 0 && (
+        <div className="remote-machines-list">
+          {machines.map(m => {
+            const h = machineHealth(m.status)
+            return (
+              <div key={m.host} className="remote-machine">
+                <div className="remote-machine-head">
+                  <span className={`machine-dot ${h.level}`} aria-hidden="true" />
+                  <span className="remote-machine-name">{m.label || m.host}</span>
+                  {m.label && <span className="remote-machine-host">{m.host}</span>}
+                  <button className="settings-btn" disabled={!!busy} onClick={() => sync(m.host)}>
+                    {busy === m.host || busy === '*' ? 'Syncing…' : 'Sync now'}
+                  </button>
+                  <button className="settings-btn" disabled={!!busy} onClick={() => remove(m)}>Remove</button>
+                </div>
+                <div className={`stats-machine-health ${h.level}`}>{h.text}</div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      <div className="settings-row">
+        <input
+          className="settings-text-input"
+          style={{ flex: 1 }}
+          value={host}
+          placeholder="SSH host, e.g. myserver"
+          aria-label="SSH host"
+          onChange={e => setHost(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') add() }}
+        />
+        <input
+          className="settings-text-input"
+          style={{ flex: 1 }}
+          value={label}
+          placeholder="Name (optional)"
+          aria-label="Name shown in Stats"
+          onChange={e => setLabel(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') add() }}
+        />
+        <button className="settings-btn settings-btn-primary" disabled={!host.trim() || !!busy} onClick={add}>Add</button>
+      </div>
+    </>
+  )
+}
+
 function HiddenPrefixesSettings() {
   const notify = useToast()
   const [prefixes, setPrefixes] = React.useState('')
@@ -2545,6 +2653,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
         <>
           <RemoteSettings />
           <DeviceSettings />
+          <RemoteMachinesSettings />
         </>
       )}
 

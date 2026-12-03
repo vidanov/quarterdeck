@@ -174,18 +174,21 @@ def days_v3(path: Path) -> dict[str, float]:
     return out
 
 
-def _files(sessions_dir: Path, v3_session_dirs: list[Path]) -> list[tuple[Path, str]]:
-    files = [(p, "v1") for p in sessions_dir.glob("*.json")] if sessions_dir.exists() else []
+def _files(sessions_dirs: list[Path], v3_session_dirs: list[Path]) -> list[tuple[Path, str]]:
+    files = [(p, "v1") for d in sessions_dirs if d.exists() for p in d.glob("*.json")]
     files += [(d / "messages.jsonl", "v3") for d in v3_session_dirs]
     return files
 
 
 def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None = None,
-            cwd_of: Callable[[Path, str], str] | None = None) -> dict[str, float]:
+            cwd_of: Callable[[Path, str], str] | None = None,
+            extra_v1_dirs: list[Path] = ()) -> dict[str, float]:
     """Credits per local day over the last WINDOW_DAYS, all sessions summed.
 
     *cwd_of(path, fmt)* names the folder of a session file; it is called when
     a file with credits is read, and for files cached before folders were kept.
+    *extra_v1_dirs* are more folders of V1 session files (mirrors of other
+    machines, see remote_usage.py); their V3 folders go in *v3_session_dirs*.
     """
     now = time.time() if now is None else now
     cutoff = now - WINDOW_DAYS * 86400
@@ -195,7 +198,7 @@ def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None =
         if not _loaded:
             _load()
         changed = False
-        for path, fmt in _files(sessions_dir, v3_session_dirs):
+        for path, fmt in _files([sessions_dir, *extra_v1_dirs], v3_session_dirs):
             try:
                 mtime = path.stat().st_mtime
             except OSError:
@@ -240,6 +243,34 @@ def per_cwd(since_day: str) -> dict[str, float]:
             if c:
                 cwd = _cwds.get(key, "")
                 out[cwd] = out.get(cwd, 0.0) + c
+    return out
+
+
+def forget(prefix: str) -> None:
+    """Drop every cached file whose key starts with *prefix* (a removed
+    machine's mirror), so its credits leave the totals."""
+    with _lock:
+        if not _loaded:
+            _load()
+        gone = [k for k in _cache if k.startswith(prefix)]
+        for k in gone:
+            _cache.pop(k, None)
+            _cwds.pop(k, None)
+            _models.pop(k, None)
+        if gone:
+            _save()
+
+
+def per_source(since_day: str, source_of: Callable[[str], str | None]) -> dict[str | None, float]:
+    """Credits per machine from *since_day* on. *source_of(file key)* names the
+    machine of a cached file, None for this one."""
+    out: dict[str | None, float] = {}
+    with _lock:
+        for key, (_, days) in _cache.items():
+            c = sum(v for d, v in days.items() if d >= since_day)
+            if c:
+                src = source_of(key)
+                out[src] = out.get(src, 0.0) + c
     return out
 
 

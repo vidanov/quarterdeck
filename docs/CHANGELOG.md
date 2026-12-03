@@ -6,6 +6,14 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-03
 
+### Credits from Kiro on other machines
+
+**Why**: Kiro bills the account, so credits spent by kiro-cli on a server never showed in this Mac's session files. The Lightsail server (KiroCrew Telegram bot) spent about 131 credits in April to June unseen, and on 2026-12-03 it had been offline for weeks (its Tailscale exit node was a Raspberry Pi that had gone offline) without any sign in Quarterdeck.
+
+**What**: Settings > Remote > "Kiro on other machines" takes SSH host aliases from `~/.ssh/config`. Every 10 minutes (and on "Sync now") `backend/remote_usage.py` runs a small Python script on the host over SSH (`BatchMode`, `ClearAllForwardings`, 10 s connect timeout). It lists the session files changed in the last 35 days and reports the kiro-cli version, whether DNS resolves, and the newest session time. `rsync --files-from` then copies those files into `~/.osa-kiro/remote/<host>/sessions/`, keeping modification times, so `usage.per_day` reads and caches the mirror like local sessions. Nothing is deleted from the mirror, so spent credits stay counted; files older than the window are pruned. Removing a machine deletes its mirror and drops its cache entries (`usage.forget`).
+
+Stats shows "By machine, last 30 days" with a health line per machine (synced, sync failed with the SSH error, or no internet on the machine). Remote projects show as `host: folder`. The sidebar total includes every machine. Host names are checked against `^[A-Za-z0-9_][A-Za-z0-9_.@-]*$`, so a host cannot start with a dash and become an ssh option. First sync of the Lightsail server: 485 files, 2.4 MB, 3.8 s.
+
 ### Current models in the defaults
 
 **Repo** (`backend/config.py`, `.kiro/agents/kiro_default.json`): the fallback model list, used only when `kiro-cli chat --list-models` cannot be reached, still offered `claude-sonnet-4.6`, `claude-opus-4.5`, `claude-sonnet-4.5`, `claude-sonnet-4` and `claude-haiku-4.5`. It now matches what kiro-cli listed on 2026-12-03 (Opus, Sonnet and Haiku 5.5, GPT 5.6, MiniMax, Qwen). The project agent runs `claude-sonnet-5.5` (was `claude-sonnet-4.6`, same 1.3x rate).

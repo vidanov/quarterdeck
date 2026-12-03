@@ -1456,6 +1456,18 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 /* Same padding for every row, so rows that open no folder line up too. */
 .stats-credits .stats-bar-row { padding: 2px 4px; border-radius: 4px; }
 .stats-bar-fill.credits-model { background: color-mix(in srgb, var(--accent) 60%, var(--info)); }
+/* Remote machines: a status dot before the name, one health line below. */
+.machine-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--text-dim); }
+.machine-dot.ok { background: color-mix(in srgb, var(--accent) 70%, var(--info)); }
+.machine-dot.warn { background: var(--yellow); }
+.machine-dot.bad { background: var(--red); }
+.stats-machine-health { font-size: 12px; color: var(--text-dim); padding: 0 4px 6px; overflow-wrap: anywhere; }
+.stats-machine-health.bad { color: var(--red); }
+.remote-machines-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 10px; }
+.remote-machine { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+.remote-machine-head { display: flex; align-items: center; gap: 8px; }
+.remote-machine-name { font-weight: 550; color: var(--text-strong); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-machine-host { font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); }
 .stats-bar-share { font-size: 12px; color: var(--text-dim); width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
 
 /* ── Composer: model of the running session ───────────────────────────── */

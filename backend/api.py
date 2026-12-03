@@ -35,6 +35,7 @@ from . import shell
 from . import tmux_manager as tmux
 from . import v3 as v3mod
 from . import usage as usage_mod
+from . import remote_usage
 from . import workspace
 from .cache import LruCache
 from .logs import rotate_if_big
@@ -116,6 +117,8 @@ async def lifespan(_app: FastAPI):
     # Install the verify-claim stop-hook script into ~/.osa-kiro/hooks/ so
     # the stop hook can call it without knowing the repo location.
     _install_claim_hook_script()
+    # Mirror Kiro sessions from configured remote machines every 10 minutes.
+    remote_usage.start(_remote_hosts, on_synced=_usage_result.clear)
     if rotate_if_big(REMOTE_LOG, REMOTE_LOG_MAX_BYTES):
         print(f"[deck] rotated oversized {REMOTE_LOG}")
 
@@ -10399,10 +10402,18 @@ def get_projects(refresh: bool = False):
 _usage_result: dict = {}
 _usage_result_lock = threading.Lock()
 usage_mod.CACHE_FILE = STATE_DIR / "usage-days.json"
+remote_usage.ROOT = STATE_DIR / "remote"
+
+
+def _remote_hosts() -> list[dict]:
+    return remote_usage.hosts_from(_load_settings())
 
 
 def _usage_cwd_of(path: Path, fmt: str) -> str:
-    """Folder of the session that owns a V1 json or a V3 messages.jsonl."""
+    """Folder of the session that owns a V1 json or a V3 messages.jsonl.
+    Sessions mirrored from another machine answer as ``host:/folder``."""
+    if remote_usage.host_of(str(path)):
+        return remote_usage.cwd_of(path, fmt)
     sid = path.stem if fmt == "v1" else path.parent.name
     entry = _archive_index.get(sid)
     if entry:
@@ -10415,8 +10426,10 @@ def _usage_days() -> dict[str, float]:
     with _usage_result_lock:
         if _usage_result.get("days") is not None and time.time() - _usage_result.get("ts", 0) < 60:
             return _usage_result["days"]
-        days = usage_mod.per_day(SESSIONS_DIR, [d for _, d in v3mod.all_v3_sessions()],
-                                 cwd_of=_usage_cwd_of)
+        mirrors = remote_usage.mirrored(_remote_hosts())
+        v3_dirs = [d for _, d in v3mod.all_v3_sessions()] + [d for _, _, v3 in mirrors for d in v3]
+        days = usage_mod.per_day(SESSIONS_DIR, v3_dirs, cwd_of=_usage_cwd_of,
+                                 extra_v1_dirs=[v1 for _, v1, _ in mirrors])
         _usage_result.update(days=days, ts=time.time())
         return days
 
@@ -10433,12 +10446,18 @@ def get_usage_detail():
     included)."""
     from datetime import date, timedelta
     days = _usage_days()
+    hosts = _remote_hosts()
     today = date.today()
     first = today - timedelta(days=29)
     last30 = [(first + timedelta(days=i)).isoformat() for i in range(30)]
     projects: dict[str, dict] = {}
     for cwd, credits in usage_mod.per_cwd(first.isoformat()).items():
-        name, folder = _project_of(cwd) if cwd else (None, None)
+        host, _, remote_cwd = cwd.partition(":") if cwd.startswith(tuple(
+            h["host"] + ":" for h in hosts)) else ("", "", "")
+        if host:
+            name, folder = f"{host}: {Path(remote_cwd).name or remote_cwd or 'unknown folder'}", None
+        else:
+            name, folder = _project_of(cwd) if cwd else (None, None)
         name = name or "Unknown folder"
         p = projects.setdefault(name, {"name": name, "cwd": folder or "", "credits": 0.0})
         p["credits"] += credits
@@ -10453,7 +10472,75 @@ def get_usage_detail():
         "by_project": top,
         "by_model": [{"model": m, "credits": round(c, 2)} for m, c in sorted(
             usage_mod.per_model(first.isoformat()).items(), key=lambda kv: kv[1], reverse=True)],
+        "by_machine": _usage_by_machine(first.isoformat(), hosts),
     }
+
+
+def _usage_by_machine(since_day: str, hosts: list[dict]) -> list[dict]:
+    """This Mac plus every configured remote machine, with the 30-day credits
+    and the health from its last sync. Empty when no remote is configured."""
+    if not hosts:
+        return []
+    per = usage_mod.per_source(since_day, remote_usage.host_of)
+    rows = [{"host": "", "name": "This Mac", "credits": round(per.get(None, 0.0), 2)}]
+    for h in hosts:
+        rows.append({"host": h["host"], "name": h["label"] or h["host"],
+                     "credits": round(per.get(h["host"], 0.0), 2),
+                     "status": remote_usage.read_status(h["host"])})
+    return rows
+
+
+# --- Remote machines ---
+# Kiro sessions on other machines, mirrored over SSH for the credit totals
+# (backend/remote_usage.py). Hosts are ssh_config aliases kept in settings.
+from fastapi import HTTPException
+
+@app.get("/api/remote-machines")
+def get_remote_machines():
+    return {"machines": [{**h, "status": remote_usage.read_status(h["host"])}
+                         for h in _remote_hosts()],
+            "sync_every": remote_usage.SYNC_EVERY}
+
+
+@app.post("/api/remote-machines")
+def save_remote_machines(payload: dict):
+    """Replace the list: ``{"machines": [{"host": "openclaw", "label": ""}]}``."""
+    raw = payload.get("machines")
+    if not isinstance(raw, list):
+        raise HTTPException(400, "machines must be a list")
+    machines, seen = [], set()
+    for m in raw:
+        host = (m or {}).get("host", "").strip() if isinstance(m, dict) else ""
+        if not remote_usage.valid_host(host):
+            raise HTTPException(400, f"not a valid SSH host name: {host!r}")
+        if host in seen:
+            continue
+        seen.add(host)
+        machines.append({"host": host, "label": str(m.get("label") or "").strip()[:60]})
+    before = {h["host"] for h in _remote_hosts()}
+    with _settings_lock:
+        settings = _load_settings()
+        settings[remote_usage.SETTINGS_KEY] = machines
+        _save_settings(settings)
+    # A removed machine takes its mirror and its credits with it.
+    for host in before - seen:
+        remote_usage.remove_mirror(host)
+        usage_mod.forget(str(remote_usage.host_dir(host)) + "/")
+    _usage_result.clear()
+    return {"ok": True, "machines": machines}
+
+
+@app.post("/api/remote-machines/sync")
+def sync_remote_machines(host: str | None = None):
+    """Sync now (all machines, or one with ?host=). Blocks until done."""
+    hosts = _remote_hosts()
+    if host:
+        hosts = [h for h in hosts if h["host"] == host]
+        if not hosts:
+            raise HTTPException(404, "unknown machine")
+    results = remote_usage.sync_all(hosts)
+    _usage_result.clear()
+    return {"results": results}
 
 
 # --- Archive search ---

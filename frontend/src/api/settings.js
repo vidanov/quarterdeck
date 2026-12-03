@@ -25,6 +25,11 @@ export const getAudit = (limit = 40) => getJSON(`/api/audit?limit=${limit}`)
 export const setAuditEnabled = (enabled) => postJSON('/api/audit/enabled', { enabled })
 
 export const getRemoteStatus = () => getJSON('/api/remote/status')
+// Kiro on other machines (SSH hosts) counted in the credit totals.
+export const getRemoteMachines = () => getJSON('/api/remote-machines')
+export const saveRemoteMachines = (machines) => postJSON('/api/remote-machines', { machines })
+export const syncRemoteMachines = (host) =>
+  post(`/api/remote-machines/sync${host ? '?host=' + encodeURIComponent(host) : ''}`)
 // action is start / stop / rotate.
 export const remoteAction = (action) => post(`/api/remote/${action}`)
 export const getRemoteToken = () => getJSON('/api/remote/token')
