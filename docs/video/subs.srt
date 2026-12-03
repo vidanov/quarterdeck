@@ -1,0 +1,92 @@
+1
+00:00:00,600 --> 00:00:03,523
+Four Kiro agents are running in four projects.
+
+2
+00:00:03,973 --> 00:00:06,234
+One of them is waiting for you. Which one?
+
+3
+00:00:07,734 --> 00:00:11,745
+Quarterdeck is a control surface for Kiro CLI on your Mac.
+
+4
+00:00:12,195 --> 00:00:14,989
+Every session, from every project, in one window.
+
+5
+00:00:16,489 --> 00:00:17,940
+What needs you comes first.
+
+6
+00:00:18,390 --> 00:00:22,507
+Blocked tool calls, errors and stalled runs sit at the top of the sidebar.
+
+7
+00:00:24,007 --> 00:00:28,274
+Turn on the approval gate, and a hook holds each tool call before it runs.
+
+8
+00:00:28,724 --> 00:00:31,625
+You see the exact command. Allow it, or deny it.
+
+9
+00:00:32,075 --> 00:00:35,873
+The agent waits for an exit code. It cannot talk its way past.
+
+10
+00:00:37,373 --> 00:00:41,469
+Away from your desk? Open the same page on your phone over Tailscale,
+
+11
+00:00:41,919 --> 00:00:43,135
+and answer from there.
+
+12
+00:00:44,635 --> 00:00:48,496
+Open a session to read the transcript and reply in the composer.
+
+13
+00:00:49,996 --> 00:00:53,665
+Set a model per folder. New sessions in that folder start with it.
+
+14
+00:00:54,115 --> 00:00:57,913
+The composer shows the model of each session. One click switches it.
+
+15
+00:00:59,413 --> 00:01:00,842
+Stats shows what you spend.
+
+16
+00:01:01,292 --> 00:01:03,745
+Credits per day, per project, and per model.
+
+17
+00:01:05,245 --> 00:01:06,952
+Group sessions into collections.
+
+18
+00:01:07,402 --> 00:01:09,237
+Queue follow-up tasks on a stack.
+
+19
+00:01:09,687 --> 00:01:13,100
+Ask a side chat about a session without touching its context.
+
+20
+00:01:14,600 --> 00:01:18,653
+Script runs and Quarterdeck's own helper sessions stay out of your lists.
+
+21
+00:01:19,103 --> 00:01:20,895
+Light and dark follow your Mac.
+
+22
+00:01:22,395 --> 00:01:23,291
+Quarterdeck.
+
+23
+00:01:23,741 --> 00:01:26,643
+Every Kiro session, one calm control surface.
+
