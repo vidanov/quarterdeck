@@ -67,7 +67,7 @@ SC.intro = { ch: '', build(r) {
   o.logo = D(r, 'left:0;right:0;top:250px;text-align:center', '<img src="assets/icon-512.png" style="width:200px;height:200px">');
   o.name = D(r, 'left:0;right:0;top:470px;text-align:center;font-size:120px', 'Quarterdeck', 'Hn');
   o.sub = D(r, 'left:0;right:0;top:620px;text-align:center', 'A control surface for <span class="acc">Kiro CLI</span> on your Mac', 'sub');
-  o.win = WIN(r, 260, 110, 1400, 34 + 875, 'home2');
+  o.win = WIN(r, 260, 110, 1400, 34 + 875, 'home_clear');
   return o;
 }, upd(t, A, o) {
   const out = P(t, A.c.i2 - .2, .7, EIO);
@@ -118,7 +118,7 @@ SC.gate = { ch: '02 · APPROVAL GATE', build(r) {
 SC.phone = { ch: '03 · FROM YOUR PHONE', build(r) {
   const o = CAP(r, 'Tailscale', 'Answer from *your* *phone.*', 'The same page, reached over your tailnet. One token per device, revocable in Settings.');
   o.ph = D(r, 'left:1150px;top:90px', '<div class="notch"></div><img src="assets/phone.png">', 'phone');
-  o.ring = RING(o.ph, 20 + 265, 20 + 128, 100, 47);
+  o.ring = RING(o.ph, 20 + 11, 20 + 667, 368, 131);
   return o;
 }, upd(t, A, o) {
   capUpd(o, t, A.c.p1, A.w('p1', 'Tailscale'));
@@ -134,7 +134,7 @@ SC.chat = { ch: '04 · TRANSCRIPT AND COMPOSER', build(r) {
   return o;
 }, upd(t, A, o) {
   capUpd(o, t, A.c.c1, A.w('c1', 'transcript'));
-  cam(o.win, [[0, 800, 330, 1.3], [A.w('c1', 'composer') - .2, 900, 800, 1.45, 1.2]], t);
+  cam(o.win, [[0, 800, 250, 1.3], [A.w('c1', 'composer') - .2, 900, 800, 1.45, 1.2]], t);
   const t0 = A.w('c1', 'composer') + .4; o.typ.style.opacity = t > t0 ? 1 : 0;
   TY(o.typ, 'Guard the optional attachment and add a test for an empty share.', t, t0, 42);
 }};
@@ -143,13 +143,13 @@ SC.chat = { ch: '04 · TRANSCRIPT AND COMPOSER', build(r) {
 SC.models = { ch: '05 · MODELS', build(r) {
   const o = CAP(r, 'Model per folder', 'The right model, *per* *project.*', 'New sessions in a folder start with its model. The composer shows and switches the model of each session.');
   o.w1 = WIN(r, ...RIGHT, 'foldermenu');
-  o.r1 = RING(o.w1.world, 1240, 393, 172, 28); o.r2 = RING(o.w1.world, 1127, 633, 324, 34);
+  o.r1 = RING(o.w1.world, 1240, 58, 172, 28); o.r2 = RING(o.w1.world, 1127, 299, 324, 34);
   o.w2 = WIN(r, ...RIGHT, 'modelmenu');
   o.r3 = RING(o.w2.world, 598, 843, 132, 30); o.cur = CURSOR(o.w2.world);
   return o;
 }, upd(t, A, o) {
   capUpd(o, t, A.c.m1, A.c.m2);
-  cam(o.w1, [[0, 800, 500, 1], [A.w('m1', 'folder') - .2, 1250, 600, 1.7]], t);
+  cam(o.w1, [[0, 800, 500, 1], [A.w('m1', 'folder') - .2, 1250, 300, 1.7]], t);
   ringP(o.r1, t, A.w('m1', 'folder') + .5); ringP(o.r2, t, A.w('m1', 'start') );
   const x = P(t, A.c.m2 - .3, .6); o.w2.el.style.opacity = x.toFixed(3);
   const s = cam(o.w2, [[0, 760, 820, 1.6], [A.c.m2, 700, 840, 2.1, 1.5]], t);
@@ -161,12 +161,12 @@ SC.models = { ch: '05 · MODELS', build(r) {
 SC.stats = { ch: '06 · CREDITS', build(r) {
   const o = CAP(r, 'Stats', 'See what *you* *spend.*', 'Credits per day, per project and per model. Deleted sessions still count.');
   o.win = WIN(r, ...RIGHT, 'stats');
-  o.rs = [[387, 345, 1080, 88], [387, 445, 1080, 120], [387, 583, 1080, 186], [387, 790, 1080, 120]].map(b => RING(o.win.world, ...b));
+  o.rs = [[387, 228, 1080, 85], [387, 325, 1080, 110], [387, 462, 1080, 190], [387, 670, 1080, 125]].map(b => RING(o.win.world, ...b));
   return o;
 }, upd(t, A, o) {
   capUpd(o, t, A.c.s1, A.c.s2);
   const td = A.w('s2', 'day'), tp = A.w('s2', 'project'), tm = A.w('s2', 'model');
-  cam(o.win, [[0, 927, 420, 1.2], [td - .3, 927, 500, 1.25, .8], [tp - .3, 927, 680, 1.25, .8], [tm - .3, 927, 850, 1.25, .8]], t);
+  cam(o.win, [[0, 927, 290, 1.2], [td - .3, 927, 380, 1.25, .8], [tp - .3, 927, 560, 1.25, .8], [tm - .3, 927, 730, 1.25, .8]], t);
   ringP(o.rs[0], t, A.c.s1 + .3, td - .3); ringP(o.rs[1], t, td, tp - .2); ringP(o.rs[2], t, tp, tm - .2); ringP(o.rs[3], t, tm);
 }};
 
@@ -180,8 +180,8 @@ function CROP(parent, x, y, w, src, reg, label) {
 }
 SC.organise = { ch: '07 · ORGANISE', build(r) {
   const o = CAP(r, 'Keep work in order', 'Collect. Queue. *Ask.*', 'Collections start a set of sessions together. A stack feeds the next task when a turn ends.', 260);
-  o.c1 = CROP(r, 680, 60, 1000, 'collections', [497, 165, 520, 190]);
-  o.c2 = CROP(r, 680, 445, 1120, 'stackview', [375, 150, 740, 180]);
+  o.c1 = CROP(r, 680, 60, 1000, 'collections', [497, 55, 520, 190]);
+  o.c2 = CROP(r, 680, 445, 1120, 'stackview', [375, 50, 740, 180]);
   o.c3 = CROP(r, 680, 737, 1120, 'sidechat', [264, 657, 1000, 190], 'illustrative answer');
   return o;
 }, upd(t, A, o) {
@@ -192,14 +192,14 @@ SC.organise = { ch: '07 · ORGANISE', build(r) {
 // ---------------------------------------------------------------- calm
 SC.calm = { ch: '08 · CALM BY DEFAULT', build(r) {
   const o = CAP(r, 'Clean lists', 'Only *your* *sessions.*', 'Script runs and helper sessions stay hidden. Light and dark follow macOS.');
-  o.w1 = WIN(r, ...RIGHT, 'billing');
+  o.w1 = WIN(r, ...RIGHT, 'billing_clear');
   o.w2 = WIN(r, ...RIGHT, 'dark', 'Quarterdeck', true);
   o.line = D(r, `left:0;top:${RIGHT[1]}px;width:3px;height:${RIGHT[3]}px;background:#3fbf6f;box-shadow:0 0 20px #3fbf6f;opacity:0`);
-  o.rs = RING(o.w1.world, 8, 255, 250, 270);
+  o.rs = RING(o.w1.world, 8, 255, 250, 205);
   return o;
 }, upd(t, A, o) {
   capUpd(o, t, A.c.k1, A.c.k2);
-  const keys = [[0, 400, 400, 1.6], [A.c.k2 - .2, 800, 500, 1, 1]];
+  const keys = [[0, 400, 360, 1.6], [A.c.k2 - .2, 800, 500, 1, 1]];
   cam(o.w1, keys, t); cam(o.w2, keys, t);
   ringP(o.rs, t, A.w('k1', 'helper'), A.c.k2 - .3);
   const p = P(t, A.w('k2', 'dark') - .2, 1.6, EIO), cut = (1 - p) * 100;
