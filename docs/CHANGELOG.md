@@ -4,6 +4,14 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-03
+
+### Current models in the defaults
+
+**Repo** (`backend/config.py`, `.kiro/agents/kiro_default.json`): the fallback model list, used only when `kiro-cli chat --list-models` cannot be reached, still offered `claude-sonnet-4.6`, `claude-opus-4.5`, `claude-sonnet-4.5`, `claude-sonnet-4` and `claude-haiku-4.5`. It now matches what kiro-cli listed on 2026-12-03 (Opus, Sonnet and Haiku 5.5, GPT 5.6, MiniMax, Qwen). The project agent runs `claude-sonnet-5.5` (was `claude-sonnet-4.6`, same 1.3x rate).
+
+**Outside the repo** (done by hand, backups in `~/.kiro/backups/model-update-2026-12-03`): 45 model ids in 39 settings files moved to the 5.5 models (Sonnet 4.6 and 5 to Sonnet 5.5, Opus 5, 4.8 and 4.7 to Opus 5.5, Haiku 4.5 to Haiku 5.5): Kiro `chat.defaultModel` and `chat.modelDefaults`, global and KiroCrew agents, KiroCrew config, Quarterdeck `dispatch-model` and `concierge_model`, Captain per-project files. `claude-haiku-4.5`, the Kiro default model, is no longer offered by kiro-cli. Left alone: history and snapshots, `captain/model-catalog.json` (an observed list per profile), the KiroCrew PR-review profile (mirrors a CI workflow), code and Bedrock model ids.
+
 ## 2026-12-02
 
 ### Credits in Stats

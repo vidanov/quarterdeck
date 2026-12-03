@@ -220,9 +220,9 @@ MIN_ROWS, MAX_ROWS = 6, 300
 # it stopped being available, so the dropdown advertised a model that fails at
 # spawn. Kept for the case where kiro-cli cannot be reached at all, since an
 # empty model list is worse than a slightly wrong one.
-MODELS = (
-    "auto", "claude-sonnet-4.6", "claude-opus-4.5",
-    "claude-sonnet-4.5", "claude-sonnet-4", "claude-haiku-4.5",
+MODELS = (  # as `kiro-cli chat --list-models` listed them on 2026-12-03
+    "auto", "claude-opus-5.5", "claude-sonnet-5.5", "claude-haiku-5.5",
+    "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
     "minimax-m2.5", "minimax-m2.1", "qwen3-coder-next",
 )
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
