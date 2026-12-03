@@ -2476,8 +2476,9 @@ def _do_sessions_scan() -> dict:
 
         raw_cwd = meta.get("cwd") or ""
 
-        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker.
-        if is_hidden_session(raw_cwd, meta.get("title") or ""):
+        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker;
+        # also script and scheduled runs, which nobody can reply to.
+        if meta.get("non_interactive") or is_hidden_session(raw_cwd, meta.get("title") or ""):
             continue
 
         raw_title = meta.get("title") or "Untitled"

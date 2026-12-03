@@ -18,6 +18,8 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 **Fix** (`backend/config.py`, `backend/acp_worker.py`, `backend/api.py`): the worker now starts its session in `~/.osa-kiro/worker`, and `is_hidden_session(cwd, title)` hides that folder, the KiroCrew folders as before, and older summary sessions by the start of their prompt. Used by the four session lists, the archive and the "machine-owned" check. Tests: `TestHiddenSessions`.
 
+**Script and scheduled runs** (`backend/v3.py`, `backend/config.py`, `backend/api.py`): `kiro-cli chat --no-interactive` marks its V3 sessions with `_meta.kiro.nonInteractive`. Nobody can reply to them, so the session lists skip them (33 of 667 V3 sessions on this Mac); archive search still finds them. Older scheduled runs, from before that marker, are hidden by their prompt ("You are running as a scheduled"). Of 618 V3 sessions with no marker either way, some are the user's own chats, so the absence of `executionTarget` is not used. A one-off V1 "ping" session of unknown origin stays visible.
+
 **Not changed**: the daily gap check (`~/.local/bin/daily-gap-check.sh`, launchd 07:00) failed every run since 2026-12-02 with `InvalidModelError` for `claude-haiku-4.5`: it ran without `--model`, and that model was retired. Fixed outside the repo by adding `--model claude-haiku-5.5` (backup `daily-gap-check.sh.bak-20261203`); the 2026-12-03 note was written on the first run. `exchange-triage.sh`, `inbox-triage.sh`, `hot-refresh.sh`, `quarterly-assessment.sh`, `vault-index.sh` and `generate-italian-content.sh` also call kiro-cli without `--model`.
 
 ### Model per folder; credits per model

@@ -2398,3 +2398,18 @@ class TestHiddenSessions:
              patch.object(api.search_mod, "search", return_value=[]):
             r = api.search_archive(limit=20)
         assert [s["title"] for s in r["sessions"]] == ["real work"]
+
+    def test_script_runs_are_marked_non_interactive(self, tmp_path):
+        from backend import v3
+        d = tmp_path / "sess_x"
+        d.mkdir()
+        (d / "session.json").write_text(json.dumps({"title": "Daily Gap Check", "_meta": {"kiro": {"nonInteractive": True}}}))
+        with patch.object(v3, "session_dir", return_value=d):
+            assert v3.read_metadata("sess_x")["non_interactive"] is True
+        (d / "session.json").write_text(json.dumps({"title": "chat", "_meta": {"kiro": {"executionTarget": {"kind": "local"}}}}))
+        with patch.object(v3, "session_dir", return_value=d):
+            assert v3.read_metadata("sess_x")["non_interactive"] is False
+
+    def test_old_scheduled_prompts_are_hidden(self):
+        from backend.config import is_hidden_session
+        assert is_hidden_session("/Users/x", "You are running as a scheduled daily gap check. Today is")

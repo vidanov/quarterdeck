@@ -102,6 +102,9 @@ def read_metadata(session_id: str) -> dict | None:
         "created_at": raw.get("createdAt") or "",
         "updated_at": raw.get("lastModifiedAt") or "",
         "agent_mode": raw.get("agentMode") or "",
+        # `kiro-cli chat --no-interactive` (scripts, launchd jobs) marks its
+        # sessions; nobody can type into them, so they are not chats.
+        "non_interactive": bool(((raw.get("_meta") or {}).get("kiro") or {}).get("nonInteractive")),
         "format": "v3",
         # Keep raw for callers that need it
         "_raw": raw,

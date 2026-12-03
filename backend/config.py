@@ -50,6 +50,9 @@ HIDDEN_CWD_PREFIXES: tuple[str, ...] = (
 # folder; their prompt (and so their title) gives them away.
 HIDDEN_TITLE_PREFIXES: tuple[str, ...] = (
     "Summarise what this agent session accomplished",
+    # Scheduled scripts (~/.local/bin/daily-gap-check.sh and others) open their
+    # prompt this way; runs from before kiro-cli marked nonInteractive sessions.
+    "You are running as a scheduled",
 )
 
 
