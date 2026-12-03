@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-03
 
+### Model of the session, visible and switchable in the chat
+
+**Why**: the model and effort selects sat at the end of the composer's hidden command strip (behind the ⌃ toggle), so the model of a chat was not visible.
+
+**What** (`FolderModel.jsx` `SessionModelPicker`, `DetailPanel.jsx`, `shell.css`): a running session's composer shows its model (and effort) next to the controls toggle. The menu lists the models and an effort select; a choice sends `/model` or `/effort` as before (queued while the session is busy) and shows "…" until kiro-cli records the switch. The menu says that a switch drops the prompt cache. A session that is not running shows its last model after the folder path. The two selects left the command strip.
+
 ### Summary worker sessions hidden
 
 **Why**: every one-line summary showed up in the sidebar as a chat titled "Summarise what this agent session accomplished…". The summary worker (`acp_worker`) runs one kiro-cli ACP session and sends each summary prompt to it; kiro-cli writes that session to disk like any other, in the home folder.

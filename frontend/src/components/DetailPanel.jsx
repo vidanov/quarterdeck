@@ -131,6 +131,7 @@ import {
 } from '../utils'
 import { IconStar, IconStarFilled, IconExpand, IconCollapse, IconMore, IconClose } from './Icons'
 import RightPane, { RP_TOOLS } from './RightPane'
+import { SessionModelPicker } from './FolderModel'
 
 function StackItem({ item, index, count, sessionId, setStack, onDelete, onMove }) {
   const notify = useToast()
@@ -3331,24 +3332,6 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                     {c.label}{c.needs_arg ? '…' : ''}
                   </button>
                 ))}
-                <select
-                  className="composer-select"
-                  value={session?.model || ""}
-                  onChange={(e) => changeModel(e.target.value)}
-                  title={session?.model ? `Active model: ${session.model} — switch for this session` : "Switch model for this session"}
-                >
-                  {!session?.model && <option value="">model…</option>}
-                  {(options.models || []).map(m => <option key={m} value={m}>{m}</option>)}
-                </select>
-                <select
-                  className="composer-select"
-                  value={session?.effort || ""}
-                  onChange={(e) => changeEffort(e.target.value)}
-                  title={session?.effort ? `Active effort: ${session.effort} — switch for this session` : "Switch thinking effort"}
-                >
-                  {!session?.effort && <option value="">effort…</option>}
-                  {(options.efforts || []).map(x => <option key={x} value={x}>{x}</option>)}
-                </select>
               </div>
                 <button className="composer-commands-arrow composer-commands-arrow-right"
                         onClick={() => { const el = document.querySelector('.composer-commands'); if (el) el.scrollBy({ left: 120, behavior: 'smooth' }) }}
@@ -3428,7 +3411,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                 <PasteAttachments attachments={attachments} onRemove={removeAttachment} />
               )}
               <button type="button" className="composer-chips-toggle"
-                      title={chipsOpen ? 'Hide controls' : 'Show controls (keys, model, effort)'}
+                      title={chipsOpen ? 'Hide controls' : 'Show controls (keys and commands)'}
                       onClick={() => setChipsOpen(v => { const next = !v; localStorage.setItem('detail-chips-open', next ? '1' : '0'); settingsApi.saveSettings({ 'detail-chips-open': next }).catch(() => {}); return next })}>
                 {chipsOpen ? '⌄' : '⌃'}
               </button>
@@ -3465,6 +3448,14 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                   }
                 }}
                 placeholder="Reply to this session…  (Enter to send, Shift+Enter for a new line)"
+              />
+              <SessionModelPicker
+                model={session?.model || ''}
+                effort={session?.effort || ''}
+                models={options.models || []}
+                efforts={options.efforts || []}
+                onModel={changeModel}
+                onEffort={changeEffort}
               />
               <button className="dispatch-btn" type="submit" aria-label="Send" disabled={(!draft.trim() && attachments.filter(a => !a.uploading).length === 0) || sending}>
                 {sending ? '…' : cliSendMode && cliStatus?.bound ? '↗ CLI' : '↗ Send'}
@@ -3575,7 +3566,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
         settingsApi.openFolder(cwd)
           .then(d => { const e = errorOf(d); if (e) notify(`Could not open folder: ${e}`, 'error') })
           .catch(() => notify('Could not open folder', 'error'))
-      }} title="Open in Finder">{showPath(detail) || showPath(session)}</div>
+      }} title="Open in Finder">{showPath(detail) || showPath(session)}{!canSend && session?.model ? <span className="detail-meta-model" title="Model this session last used"> · {session.model}{session.effort ? ` (${session.effort})` : ''}</span> : null}</div>
       {/* Steering delivery: which rules are configured for this session */}
       {delivery && delivery.expected_count > 0 && (
         <details className="detail-delivery">

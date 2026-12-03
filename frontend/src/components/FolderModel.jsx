@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import * as settingsApi from '../api/settings'
 
 const base = (p) => (p || '').replace(/\/+$/, '').split('/').pop() || '/'
@@ -91,5 +91,68 @@ export function FolderModelChip({ cwd, models = [], efforts = [], open, onToggle
         </div>
       )}
     </>
+  )
+}
+
+// Model and effort of a running session, in its composer. A choice sends
+// `/model` or `/effort` to kiro-cli (queued if the session is busy); the label
+// follows the session's own record once kiro-cli has switched.
+export function SessionModelPicker({ model, effort, models = [], efforts = [], onModel, onEffort }) {
+  const [open, setOpen] = useState(false)
+  const [pending, setPending] = useState(null)
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+  // Drop the optimistic label once the session reports the new model, or
+  // after a while if the switch never lands.
+  useEffect(() => { if (pending && pending === model) setPending(null) }, [model, pending])
+  useEffect(() => {
+    if (!pending) return
+    const t = setTimeout(() => setPending(null), 20000)
+    return () => clearTimeout(t)
+  }, [pending])
+
+  const shown = pending || model
+  return (
+    <div className="session-model" ref={ref}>
+      <button type="button" className={`session-model-btn${open ? ' active' : ''}`}
+              onClick={() => setOpen(v => !v)}
+              title={pending ? `Switching to ${pending}…` : shown ? `Model: ${shown}${effort ? `, effort ${effort}` : ''}. Click to switch` : 'Switch model'}
+              aria-expanded={open}>
+        <span className="qc-model-name">{shown || 'model'}</span>
+        {effort && <span className="qc-model-effort">{effort}</span>}
+        {pending && <span className="session-model-pending">…</span>}
+        <span className="qc-prefix-arrow">▾</span>
+      </button>
+      {open && (
+        <div className="qc-model-menu session-model-menu" role="dialog" aria-label="Model for this session">
+          <div className="qc-model-head">
+            <div className="qc-model-title">Model for this session</div>
+            <div className="qc-model-hint">Applies from the next turn. A switch drops the prompt cache, so the next turn reads the whole context again.</div>
+          </div>
+          <div className="qc-model-list">
+            {models.map(m => (
+              <button key={m} type="button" className={`qc-model-item${shown === m ? ' on' : ''}`}
+                      onClick={() => { if (m !== shown) { setPending(m); onModel?.(m) } setOpen(false) }}>
+                <span>{m}</span>
+              </button>
+            ))}
+          </div>
+          {efforts.length > 0 && (
+            <label className="qc-model-effort-row">
+              <span>Effort</span>
+              <select value={effort || ''} onChange={(e) => { if (e.target.value) onEffort?.(e.target.value) }}>
+                {!effort && <option value="">current</option>}
+                {efforts.map(x => <option key={x} value={x}>{x}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
