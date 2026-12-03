@@ -1,0 +1,8 @@
+audio/
+frames/
+prev/
+narration.wav
+mix.wav
+timeline.json
+out*.mp4
+__pycache__/
