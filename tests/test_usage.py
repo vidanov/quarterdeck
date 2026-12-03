@@ -36,6 +36,7 @@ def _v3(path: Path, turns):
 def setup_function():
     usage._cache.clear()
     usage._cwds.clear()
+    usage._models.clear()
     usage._loaded = True  # no saved cache in these tests
 
 
@@ -132,3 +133,22 @@ def test_credits_per_folder_keep_deleted_sessions(tmp_path):
     finally:
         usage.CACHE_FILE = None
         usage._loaded = False
+
+
+def test_credits_per_model(tmp_path):
+    cli = tmp_path / "cli"
+    cli.mkdir()
+    (cli / "a.json").write_text(json.dumps({"session_state": {
+        "rts_model_state": {"model_info": {"model_id": "claude-opus-5.5"}},
+        "conversation_metadata": {"user_turn_metadatas": [
+            {"end_timestamp": _utc_noon(0), "model": "auto", "metering_usage": [{"value": 1.0, "unit": "credit"}]},
+            {"end_timestamp": _utc_noon(0), "metering_usage": [{"value": 8.0, "unit": "credit"}]},
+        ]}}}))
+    sess = tmp_path / "ws" / "sess_3"
+    _v3(sess / "messages.jsonl", [(_utc_noon(1), 2.0)])
+    (sess / "session.json").write_text(json.dumps({"modelId": "claude-sonnet-5.5"}))
+    days = usage.per_day(cli, [sess])
+    assert sum(days.values()) == 11.0
+    week_ago = (datetime.now().date() - timedelta(days=6)).isoformat()
+    # A turn without its own model counts under the session's model.
+    assert usage.per_model(week_ago) == {"auto": 1.0, "claude-opus-5.5": 8.0, "claude-sonnet-5.5": 2.0}

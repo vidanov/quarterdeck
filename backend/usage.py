@@ -21,7 +21,9 @@ last totals. The cache is saved to CACHE_FILE so that history survives a
 restart; entries whose days have all left the window are dropped.
 
 Each file also remembers the folder its session ran in (``cwd``), so Stats can
-show credits per project, deleted sessions included.
+show credits per project, deleted sessions included, and its credits per
+model. V1 records the model of every turn; V3 records none per turn, so a V3
+session counts under the model in its session.json (the one it ended on).
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ WINDOW_DAYS = 35
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, dict[str, float]]] = {}
 _cwds: dict[str, str] = {}  # file key -> session folder, "" when unknown
+_models: dict[str, dict[str, dict[str, float]]] = {}  # file key -> model -> day -> credits
 _loaded = False
 CACHE_FILE: Path | None = None  # set by the app; None keeps the cache in memory only
 
@@ -55,6 +58,10 @@ def _load() -> None:
     for key, cwd in (raw.get("cwds") or {}).items():
         if isinstance(cwd, str):
             _cwds.setdefault(key, cwd)
+    for key, models in (raw.get("models") or {}).items():
+        if isinstance(models, dict):
+            _models.setdefault(key, {m: {d: float(c) for d, c in days.items()}
+                                     for m, days in models.items() if isinstance(days, dict)})
 
 
 def _save() -> None:
@@ -65,6 +72,7 @@ def _save() -> None:
         tmp.write_text(json.dumps({
             "files": {k: [m, d] for k, (m, d) in _cache.items()},
             "cwds": {k: v for k, v in _cwds.items() if k in _cache},
+            "models": {k: v for k, v in _models.items() if k in _cache},
         }))
         tmp.replace(CACHE_FILE)
     except OSError:
@@ -90,23 +98,55 @@ def _credits(items) -> float:
     return total
 
 
-def days_v1(path: Path) -> dict[str, float]:
-    """Credits per local day in one V1 session json."""
+def _collapse(models: dict[str, dict[str, float]]) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for days in models.values():
+        for d, c in days.items():
+            out[d] = out.get(d, 0.0) + c
+    return out
+
+
+def _add(out: dict, model: str, day: str, c: float) -> None:
+    days = out.setdefault(model or "unknown", {})
+    days[day] = days.get(day, 0.0) + c
+
+
+def models_v1(path: Path) -> dict[str, dict[str, float]]:
+    """Credits per model and local day in one V1 session json."""
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
-    turns = (((data.get("session_state") or {}).get("conversation_metadata") or {})
-             .get("user_turn_metadatas") or [])
-    out: dict[str, float] = {}
+    state = data.get("session_state") or {}
+    fallback = (((state.get("rts_model_state") or {}).get("model_info") or {})
+                .get("model_id") or "")
+    turns = ((state.get("conversation_metadata") or {}).get("user_turn_metadatas") or [])
+    out: dict[str, dict[str, float]] = {}
     for t in turns:
         if not isinstance(t, dict):
             continue
         day = _local_day(t.get("end_timestamp") or "")
         c = _credits(t.get("metering_usage"))
         if day and c:
-            out[day] = out.get(day, 0.0) + c
+            model = t.get("model") if isinstance(t.get("model"), str) else ""
+            _add(out, model or fallback, day, c)
     return out
+
+
+def days_v1(path: Path) -> dict[str, float]:
+    """Credits per local day in one V1 session json."""
+    return _collapse(models_v1(path))
+
+
+def models_v3(path: Path) -> dict[str, dict[str, float]]:
+    """Credits per model and local day in one V3 messages.jsonl."""
+    try:
+        meta = json.loads((path.parent / "session.json").read_text())
+        model = meta.get("modelId") if isinstance(meta.get("modelId"), str) else ""
+    except (OSError, ValueError, AttributeError):
+        model = ""
+    days = days_v3(path)
+    return {(model or "unknown"): days} if days else {}
 
 
 def days_v3(path: Path) -> dict[str, float]:
@@ -164,8 +204,10 @@ def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None =
                 continue
             key = str(path)
             hit = _cache.get(key)
-            if not hit or hit[0] != mtime:
-                _cache[key] = (mtime, days_v1(path) if fmt == "v1" else days_v3(path))
+            if not hit or hit[0] != mtime or key not in _models:
+                models = models_v1(path) if fmt == "v1" else models_v3(path)
+                _models[key] = models
+                _cache[key] = (mtime, _collapse(models))
                 changed = True
             if cwd_of and key not in _cwds and _cache[key][1]:
                 try:
@@ -178,6 +220,7 @@ def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None =
         for key in [k for k, (_, days) in _cache.items() if not any(d >= first_day for d in days)]:
             del _cache[key]
             _cwds.pop(key, None)
+            _models.pop(key, None)
             changed = True
         for _, days in _cache.values():
             for day, c in days.items():
@@ -197,6 +240,22 @@ def per_cwd(since_day: str) -> dict[str, float]:
             if c:
                 cwd = _cwds.get(key, "")
                 out[cwd] = out.get(cwd, 0.0) + c
+    return out
+
+
+def per_model(since_day: str) -> dict[str, float]:
+    """Credits per model from *since_day* on. Files cached before models were
+    kept, and deleted since, count under "unknown"."""
+    out: dict[str, float] = {}
+    with _lock:
+        for key, (_, days) in _cache.items():
+            models = _models.get(key)
+            if models is None:
+                models = {"unknown": days}
+            for m, md in models.items():
+                c = sum(v for d, v in md.items() if d >= since_day)
+                if c:
+                    out[m] = out.get(m, 0.0) + c
     return out
 
 

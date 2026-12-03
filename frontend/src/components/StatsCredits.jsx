@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getJSON } from '../api/client'
 
 const fmt = (n) => (n >= 100 ? Math.round(n).toString() : n.toFixed(n >= 10 ? 1 : 2))
@@ -65,6 +65,23 @@ export default function StatsCredits({ onOpenFolder }) {
                   <div className="stats-bar-fill credits" style={{ width: `${(p.credits / top) * 100}%` }} />
                 </div>
                 <span className="stats-bar-count wide">{fmt(p.credits)}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {(u.by_model || []).length > 0 && (
+        <>
+          <h4 className="stats-credits-sub stats-credits-sub-gap">By model, last 30 days</h4>
+          <div className="stats-bars">
+            {u.by_model.map(m => (
+              <div key={m.model} className="stats-bar-row">
+                <span className="stats-bar-label" title={m.model === 'unknown' ? 'Deleted sessions read before models were recorded' : m.model}>{m.model}</span>
+                <div className="stats-bar-track">
+                  <div className="stats-bar-fill credits-model" style={{ width: `${(m.credits / u.by_model[0].credits) * 100}%` }} />
+                </div>
+                <span className="stats-bar-count wide">{fmt(m.credits)}</span>
+                <span className="stats-bar-share">{Math.round((m.credits / Math.max(u.total30, 0.01)) * 100)}%</span>
               </div>
             ))}
           </div>

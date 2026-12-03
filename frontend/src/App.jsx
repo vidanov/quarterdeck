@@ -2231,7 +2231,7 @@ export default function App() {
                 <NewSessionLauncher options={options} onDispatch={handleDispatch} initialCwd={launcherCwd} onCancel={() => { setLauncherOpen(false); setLauncherCwd('') }}
                                     onOpenSession={selectSession} onResumeSession={handleResumeSession} />
               ) : (
-                <QuickCreate onDispatch={handleDispatch} suggestion={cwdSuggestion} sessions={sessions}
+                <QuickCreate onDispatch={handleDispatch} suggestion={cwdSuggestion} sessions={sessions} options={options}
                              onOpenSession={selectSession} onResumeSession={handleResumeSession} />
               )}
               {/* Focus mode: launcher is hidden but work still needs to start.

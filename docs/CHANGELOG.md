@@ -4,6 +4,16 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-03
+
+### Model per folder; credits per model
+
+**Why**: most credits go to a few expensive turns (Opus 5.5 averaged 8.1 credits per turn over 30 days, auto 0.44) and to Sonnet 4.6 in two folders. A model per folder, chosen once, is the cheapest lever; a per-step router would lose the prompt cache on every switch. OpenCode (studied at `1a8580d7`) has the same idea as `opencode.json` found walking up from the project, and no task router.
+
+**Folder rules** (`backend/api.py`, `FolderModel.jsx`, `Launcher.jsx`, `api/settings.js`, `shell.css`): settings key `folder-models` maps a folder to `{model, effort}`. A rule covers the folder and its subfolders; the deepest one wins. `_spawn_kwargs` applies it to new sessions only (dispatch and intake), between an explicit choice and the global `dispatch-model`/`dispatch-effort`. A chosen agent whose config names a model keeps it. Resumes keep the session's model. `GET/POST /api/folder-models`. The composer has a model chip next to the send button: it shows the folder's model and sets it; the full launcher's "default model" reads "folder: X" when a rule applies. Tests: `TestFolderModels`.
+
+**Credits per model** (`backend/usage.py`, `StatsCredits.jsx`): the usage cache keeps each file's credits per model and day. V1 records the model of every turn; V3 records none per turn, so a V3 session counts under `modelId` in its `session.json`. Stats shows "By model, last 30 days" with each model's share. Files deleted before this change count under "unknown". Tests: `test_credits_per_model`.
+
 ## 2026-12-02
 
 ### Credits in Stats

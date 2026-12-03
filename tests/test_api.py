@@ -2329,3 +2329,46 @@ class TestStats:
                     break
                 time.sleep(0.05)
             assert api.get_stats()["total_sessions"] == 2
+
+
+class TestFolderModels:
+    """Model and effort per folder: the deepest rule covering the folder wins."""
+
+    RULES = {"folder-models": {
+        "/work": {"model": "auto"},
+        "/work/client": {"model": "claude-sonnet-5.5", "effort": "high"},
+    }}
+
+    def test_deepest_rule_covering_the_folder(self):
+        m = api.folder_model_rule("/work/client/repo/sub", self.RULES)
+        assert m["folder"] == "/work/client" and m["rule"]["model"] == "claude-sonnet-5.5"
+        assert api.folder_model_rule("/work/other", self.RULES)["folder"] == "/work"
+        # Shares the prefix as a string only.
+        assert api.folder_model_rule("/workshop", self.RULES)["rule"] is None
+        assert api.folder_model_rule("/work/client/", self.RULES)["folder"] == "/work/client"
+
+    def test_spawn_uses_the_rule_when_nothing_is_chosen(self):
+        with patch.object(api, "_load_settings", return_value={**self.RULES, "dispatch-model": "claude-opus-5.5"}), \
+             patch.object(api, "agent_has_spawn_hook", return_value=False):
+            kw = api._spawn_kwargs({}, cwd="/work/client/repo")
+            assert kw["model"] == "claude-sonnet-5.5" and kw["effort"] == "high"
+            # An explicit choice wins over the folder.
+            assert api._spawn_kwargs({"model": "claude-haiku-5.5"}, cwd="/work/client")["model"] == "claude-haiku-5.5"
+            # No folder (a resume): the global default as before.
+            assert api._spawn_kwargs({})["model"] == "claude-opus-5.5"
+            # An agent that names its own model keeps it.
+            with patch.object(api, "_agent_model", return_value="claude-opus-5"):
+                kw = api._spawn_kwargs({"agent": "reviewer"}, cwd="/work/client")
+                assert kw["model"] == "claude-opus-5.5" and kw["effort"] == "high"
+
+    def test_put_sets_and_clears_a_rule(self, tmp_path):
+        store = {}
+        with patch.object(api, "_load_settings", side_effect=lambda: dict(store)), \
+             patch.object(api, "_save_settings", side_effect=lambda d: store.update(d)), \
+             patch.object(api, "available_models", return_value=("auto", "claude-haiku-5.5")):
+            r = api.put_folder_model({"folder": "/work/x/", "model": "claude-haiku-5.5"})
+            assert r["rules"] == [{"folder": "/work/x", "model": "claude-haiku-5.5"}]
+            assert api.put_folder_model({"folder": "rel/path", "model": "auto"}).status_code == 400
+            assert api.put_folder_model({"folder": "/w", "model": "gpt-nope"}).status_code == 400
+            api.put_folder_model({"folder": "/work/x", "model": ""})
+            assert store["folder-models"] == {}
