@@ -6,6 +6,12 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-03
 
+### README with current screenshots; demo sessions for screenshots and videos
+
+**README**: rewritten around what the app does, with screenshots of the current UI: the session view (light and dark through `<picture>`), starting a session with the folder's model, credits in Stats, and a phone. The old hero and demo images showed the card grid that the sidebar layout replaced; they stay in `docs/assets` but the README no longer uses them.
+
+**Demo** (`scripts/demo/`): `seed.py` writes eight made-up V1 sessions in five projects with 30 days of credits per model; `run_demo.py` runs the backend against them under a separate HOME, with its own tmux server (`TMUX_TMPDIR`), no adoption, an in-memory keychain, no local token and no summary worker, so it reads and spends nothing of the user's. `seed.py` refuses a non-empty folder it did not create, because it clears sessions and state there. `shoot.mjs` drives headless Chrome over the DevTools protocol (no packages) and writes the README screenshots at 2x.
+
 ### Daily credit bars with values; one-line chat footer; sort buttons in a narrow sidebar
 
 **Credits chart** (`StatsCredits.jsx`, `shell.css`): each day with credits shows its value above the bar (whole numbers from 10, one decimal below), and a row of day numbers sits under the bars, Mondays and today in bold. Bars scale within the space under the labels. Below 700 px the values hide and only Mondays and today keep a day number. Rows in "By project" and "By model" share one padding, so "Unknown folder", which opens nothing, lines up with the rest.
