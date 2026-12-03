@@ -12,6 +12,48 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 **Outside the repo** (done by hand, backups in `~/.kiro/backups/model-update-2026-12-03`): 45 model ids in 39 settings files moved to the 5.5 models (Sonnet 4.6 and 5 to Sonnet 5.5, Opus 5, 4.8 and 4.7 to Opus 5.5, Haiku 4.5 to Haiku 5.5): Kiro `chat.defaultModel` and `chat.modelDefaults`, global and KiroCrew agents, KiroCrew config, Quarterdeck `dispatch-model` and `concierge_model`, Captain per-project files. `claude-haiku-4.5`, the Kiro default model, is no longer offered by kiro-cli. Left alone: history and snapshots, `captain/model-catalog.json` (an observed list per profile), the KiroCrew PR-review profile (mirrors a CI workflow), code and Bedrock model ids.
 
+### README with current screenshots; demo sessions for screenshots and videos
+
+**README**: rewritten around what the app does, with screenshots of the current UI: the session view (light and dark through `<picture>`), starting a session with the folder's model, credits in Stats, and a phone. The old hero and demo images showed the card grid that the sidebar layout replaced; they stay in `docs/assets` but the README no longer uses them.
+
+**Promo video** (`docs/assets/quarterdeck-promo.mp4`, sources in `docs/video/`): 90 s at 1920x1080 with subtitles, made on its own synthetic demo; the README links it under the hero screenshot through its poster.
+
+**Demo** (`scripts/demo/`): `seed.py` writes eight made-up V1 sessions in five projects with 30 days of credits per model; `run_demo.py` runs the backend against them under a separate HOME, with its own tmux server (`TMUX_TMPDIR`), no adoption, an in-memory keychain, no local token and no summary worker, so it reads and spends nothing of the user's. `seed.py` refuses a non-empty folder it did not create, because it clears sessions and state there. `shoot.mjs` drives headless Chrome over the DevTools protocol (no packages) and writes the README screenshots at 2x.
+
+### Daily credit bars with values; one-line chat footer; sort buttons in a narrow sidebar
+
+**Credits chart** (`StatsCredits.jsx`, `shell.css`): each day with credits shows its value above the bar (whole numbers from 10, one decimal below), and a row of day numbers sits under the bars, Mondays and today in bold. Bars scale within the space under the labels. Below 700 px the values hide and only Mondays and today keep a day number. Rows in "By project" and "By model" share one padding, so "Unknown folder", which opens nothing, lines up with the rest.
+
+**Chat footer** (`DetailPanel.jsx`, `shell.css`): the folder path, the agent and the profile, duration and Auto line were three rows. They are one line now, separated by dots; the path opens the folder and truncates with an ellipsis. A session that is not running shows its last model there.
+
+**Sidebar sort header** (`shell.css`): the sidebar is a size container. Below 250 px the Recent/Folder/Status buttons shrink, below 210 px the count hides, so the header stays on one line.
+
+**Model menu in the composer** (`FolderModel.jsx`, `shell.css`): the composer footer scrolls, which cut the upward menu off at its top edge. The menu is now fixed to the viewport above the button, as tall as the space there allows.
+
+### Model of the session, visible and switchable in the chat
+
+**Why**: the model and effort selects sat at the end of the composer's hidden command strip (behind the ⌃ toggle), so the model of a chat was not visible.
+
+**What** (`FolderModel.jsx` `SessionModelPicker`, `DetailPanel.jsx`, `shell.css`): a running session's composer shows its model (and effort) next to the controls toggle. The menu lists the models and an effort select; a choice sends `/model` or `/effort` as before (queued while the session is busy) and shows "…" until kiro-cli records the switch. The menu says that a switch drops the prompt cache. A session that is not running shows its last model after the folder path. The two selects left the command strip.
+
+### Summary worker sessions hidden
+
+**Why**: every one-line summary showed up in the sidebar as a chat titled "Summarise what this agent session accomplished…". The summary worker (`acp_worker`) runs one kiro-cli ACP session and sends each summary prompt to it; kiro-cli writes that session to disk like any other, in the home folder.
+
+**Fix** (`backend/config.py`, `backend/acp_worker.py`, `backend/api.py`): the worker now starts its session in `~/.osa-kiro/worker`, and `is_hidden_session(cwd, title)` hides that folder, the KiroCrew folders as before, and older summary sessions by the start of their prompt. Used by the four session lists, the archive and the "machine-owned" check. Tests: `TestHiddenSessions`.
+
+**Script and scheduled runs** (`backend/v3.py`, `backend/config.py`, `backend/api.py`): `kiro-cli chat --no-interactive` marks its V3 sessions with `_meta.kiro.nonInteractive`. Nobody can reply to them, so the session lists skip them (33 of 667 V3 sessions on this Mac); archive search still finds them. Older scheduled runs, from before that marker, are hidden by their prompt ("You are running as a scheduled"). Of 618 V3 sessions with no marker either way, some are the user's own chats, so the absence of `executionTarget` is not used. A one-off V1 "ping" session of unknown origin stays visible.
+
+**Not changed**: the daily gap check (`~/.local/bin/daily-gap-check.sh`, launchd 07:00) failed every run since 2026-12-02 with `InvalidModelError` for `claude-haiku-4.5`: it ran without `--model`, and that model was retired. Fixed outside the repo by adding `--model claude-haiku-5.5` (backup `daily-gap-check.sh.bak-20261203`); the 2026-12-03 note was written on the first run. `exchange-triage.sh`, `inbox-triage.sh`, `hot-refresh.sh`, `quarterly-assessment.sh`, `vault-index.sh` and `generate-italian-content.sh` also call kiro-cli without `--model`.
+
+### Model per folder; credits per model
+
+**Why**: most credits go to a few expensive turns (Opus 5.5 averaged 8.1 credits per turn over 30 days, auto 0.44) and to Sonnet 4.6 in two folders. A model per folder, chosen once, is the cheapest lever; a per-step router would lose the prompt cache on every switch. OpenCode (studied at `1a8580d7`) has the same idea as `opencode.json` found walking up from the project, and no task router.
+
+**Folder rules** (`backend/api.py`, `FolderModel.jsx`, `Launcher.jsx`, `api/settings.js`, `shell.css`): settings key `folder-models` maps a folder to `{model, effort}`. A rule covers the folder and its subfolders; the deepest one wins. `_spawn_kwargs` applies it to new sessions only (dispatch and intake), between an explicit choice and the global `dispatch-model`/`dispatch-effort`. A chosen agent whose config names a model keeps it. Resumes keep the session's model. `GET/POST /api/folder-models`. The composer has a model chip next to the send button: it shows the folder's model and sets it; the full launcher's "default model" reads "folder: X" when a rule applies. Tests: `TestFolderModels`.
+
+**Credits per model** (`backend/usage.py`, `StatsCredits.jsx`): the usage cache keeps each file's credits per model and day. V1 records the model of every turn; V3 records none per turn, so a V3 session counts under `modelId` in its `session.json`. Stats shows "By model, last 30 days" with each model's share. Files deleted before this change count under "unknown". Tests: `test_credits_per_model`.
+
 ## 2026-12-02
 
 ### Credits in Stats

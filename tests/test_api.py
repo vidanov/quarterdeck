@@ -2329,3 +2329,87 @@ class TestStats:
                     break
                 time.sleep(0.05)
             assert api.get_stats()["total_sessions"] == 2
+
+
+class TestFolderModels:
+    """Model and effort per folder: the deepest rule covering the folder wins."""
+
+    RULES = {"folder-models": {
+        "/work": {"model": "auto"},
+        "/work/client": {"model": "claude-sonnet-5.5", "effort": "high"},
+    }}
+
+    def test_deepest_rule_covering_the_folder(self):
+        m = api.folder_model_rule("/work/client/repo/sub", self.RULES)
+        assert m["folder"] == "/work/client" and m["rule"]["model"] == "claude-sonnet-5.5"
+        assert api.folder_model_rule("/work/other", self.RULES)["folder"] == "/work"
+        # Shares the prefix as a string only.
+        assert api.folder_model_rule("/workshop", self.RULES)["rule"] is None
+        assert api.folder_model_rule("/work/client/", self.RULES)["folder"] == "/work/client"
+
+    def test_spawn_uses_the_rule_when_nothing_is_chosen(self):
+        with patch.object(api, "_load_settings", return_value={**self.RULES, "dispatch-model": "claude-opus-5.5"}), \
+             patch.object(api, "agent_has_spawn_hook", return_value=False):
+            kw = api._spawn_kwargs({}, cwd="/work/client/repo")
+            assert kw["model"] == "claude-sonnet-5.5" and kw["effort"] == "high"
+            # An explicit choice wins over the folder.
+            assert api._spawn_kwargs({"model": "claude-haiku-5.5"}, cwd="/work/client")["model"] == "claude-haiku-5.5"
+            # No folder (a resume): the global default as before.
+            assert api._spawn_kwargs({})["model"] == "claude-opus-5.5"
+            # An agent that names its own model keeps it.
+            with patch.object(api, "_agent_model", return_value="claude-opus-5"):
+                kw = api._spawn_kwargs({"agent": "reviewer"}, cwd="/work/client")
+                assert kw["model"] == "claude-opus-5.5" and kw["effort"] == "high"
+
+    def test_put_sets_and_clears_a_rule(self, tmp_path):
+        store = {}
+        with patch.object(api, "_load_settings", side_effect=lambda: dict(store)), \
+             patch.object(api, "_save_settings", side_effect=lambda d: store.update(d)), \
+             patch.object(api, "available_models", return_value=("auto", "claude-haiku-5.5")):
+            r = api.put_folder_model({"folder": "/work/x/", "model": "claude-haiku-5.5"})
+            assert r["rules"] == [{"folder": "/work/x", "model": "claude-haiku-5.5"}]
+            assert api.put_folder_model({"folder": "rel/path", "model": "auto"}).status_code == 400
+            assert api.put_folder_model({"folder": "/w", "model": "gpt-nope"}).status_code == 400
+            api.put_folder_model({"folder": "/work/x", "model": ""})
+            assert store["folder-models"] == {}
+
+
+class TestHiddenSessions:
+    """Quarterdeck's own summary worker never shows up as a chat."""
+
+    def test_worker_folder_and_summary_prompt_are_hidden(self):
+        from backend.config import WORKER_CWD, is_hidden_session
+        assert is_hidden_session(str(WORKER_CWD), "anything")
+        assert is_hidden_session(str(Path.home()),
+                                 "Summarise what this agent session accomplished in ONE short sentence (")
+        assert not is_hidden_session(str(Path.home()), "Summarise the meeting notes")
+        assert not is_hidden_session("/work/proj", "ping")
+
+    def test_archive_skips_summary_sessions(self, tmp_path):
+        d = tmp_path / "sessions"
+        d.mkdir()
+        for sid, title in (("a1000000-0000-0000-0000-000000000001", "Summarise what this agent session accomplished in ONE"),
+                           ("a1000000-0000-0000-0000-000000000002", "real work")):
+            (d / f"{sid}.json").write_text(json.dumps({"session_id": sid, "title": title, "cwd": "/w",
+                                                       "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"}))
+        api._archive_index.clear()
+        with patch.object(api, "SESSIONS_DIR", d), \
+             patch.object(api.v3mod, "all_v3_sessions", return_value=[]), \
+             patch.object(api.search_mod, "search", return_value=[]):
+            r = api.search_archive(limit=20)
+        assert [s["title"] for s in r["sessions"]] == ["real work"]
+
+    def test_script_runs_are_marked_non_interactive(self, tmp_path):
+        from backend import v3
+        d = tmp_path / "sess_x"
+        d.mkdir()
+        (d / "session.json").write_text(json.dumps({"title": "Daily Gap Check", "_meta": {"kiro": {"nonInteractive": True}}}))
+        with patch.object(v3, "session_dir", return_value=d):
+            assert v3.read_metadata("sess_x")["non_interactive"] is True
+        (d / "session.json").write_text(json.dumps({"title": "chat", "_meta": {"kiro": {"executionTarget": {"kind": "local"}}}}))
+        with patch.object(v3, "session_dir", return_value=d):
+            assert v3.read_metadata("sess_x")["non_interactive"] is False
+
+    def test_old_scheduled_prompts_are_hidden(self):
+        from backend.config import is_hidden_session
+        assert is_hidden_session("/Users/x", "You are running as a scheduled daily gap check. Today is")

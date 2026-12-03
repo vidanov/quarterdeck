@@ -47,3 +47,11 @@ export const listDevices = () => getJSON('/api/devices')
 export const createDevice = (name) => postJSON('/api/devices', { name })
 export const revokeDevice = (deviceId) => post(`/api/devices/${deviceId}/revoke`)
 export const renameDevice = (deviceId, name) => postJSON(`/api/devices/${deviceId}/rename`, { name })
+
+// Model and effort per folder. A rule covers its folder and everything below
+// it; the deepest rule wins. Applied by the backend to new sessions that do not
+// name a model themselves.
+export const getFolderModels = (cwd = '') =>
+  getJSON(`/api/folder-models${cwd ? '?cwd=' + encodeURIComponent(cwd) : ''}`)
+export const setFolderModel = (folder, model, effort) =>
+  postJSON('/api/folder-models', { folder, model: model || '', effort: effort || '' })

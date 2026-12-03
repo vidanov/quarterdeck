@@ -40,7 +40,7 @@ from .cache import LruCache
 from .logs import rotate_if_big
 from .config import (
     AGENTS_DIR, BUILTIN_AGENTS, CAPTURE_LINES, DEFAULT_AGENT_KEY, CORRECTIONS_DIR, DELIVERY_DIR, EFFORTS,
-    GATES_DIR, HIDDEN_CWD_PREFIXES, KIRO_CLI_SETTINGS, MAX_CAPTURE_LINES, OWNERS_DIR, PORT, QUICK_COMMANDS,
+    GATES_DIR, HIDDEN_CWD_PREFIXES, is_hidden_session, KIRO_CLI_SETTINGS, MAX_CAPTURE_LINES, OWNERS_DIR, PORT, QUICK_COMMANDS,
     PASTES_DIR, PASTE_MIN_CHARS, PASTE_MIN_LINES, PASTE_RETENTION_DAYS,
     RECENT_SESSIONS_LIMIT, REMOTE_PORT, STATE_DIR, STACKS_DIR,
     SESSIONS_DIR, CREW_SESSIONS_DIR, TAIL_LINES, TERMINALS, VITE_PORT, WORKSPACE_AGENTS_SUBDIR,
@@ -2292,8 +2292,8 @@ def _do_sessions_scan() -> dict:
 
         raw_cwd = meta.get("cwd") or ""
 
-        # Hide KiroCrew background/infrastructure sessions (no user work in them)
-        if any(raw_cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker.
+        if is_hidden_session(raw_cwd, meta.get("title") or ""):
             continue
 
         raw_title = clean_title(meta_title(meta) or "Untitled", session_id) or "Untitled"
@@ -2366,7 +2366,9 @@ def _do_sessions_scan() -> dict:
             continue
 
         raw_cwd = meta.get("cwd") or ""
-        if any(raw_cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+
+        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker.
+        if is_hidden_session(raw_cwd, meta.get("title") or ""):
             continue
 
         raw_title = clean_title(meta_title(meta) or "Untitled", session_id)
@@ -2423,8 +2425,8 @@ def _do_sessions_scan() -> dict:
 
         raw_cwd = meta.get("cwd") or ""
 
-        # Hide KiroCrew background/infrastructure sessions (no user work in them)
-        if any(raw_cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker.
+        if is_hidden_session(raw_cwd, meta.get("title") or ""):
             continue
 
         raw_title = clean_title(meta_title(meta) or "Untitled", session_id)
@@ -2473,7 +2475,10 @@ def _do_sessions_scan() -> dict:
             continue
 
         raw_cwd = meta.get("cwd") or ""
-        if any(raw_cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+
+        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker;
+        # also script and scheduled runs, which nobody can reply to.
+        if meta.get("non_interactive") or is_hidden_session(raw_cwd, meta.get("title") or ""):
             continue
 
         raw_title = meta.get("title") or "Untitled"
@@ -4616,11 +4621,16 @@ def remembered_agent(session_id: str) -> str:
     return agent if isinstance(agent, str) else ""
 
 
-def _spawn_kwargs(payload: dict | None, session_id: str = "") -> dict:
+def _spawn_kwargs(payload: dict | None, session_id: str = "", cwd: str = "") -> dict:
     """Map an optional request body onto tmux.spawn's optional arguments.
 
     `session_id` lets a resume or takeover inherit the agent the session was
     first spawned with, unless the caller names a different one.
+
+    `cwd` is given for a new session only. Its folder rule (see
+    folder_model_rule) fills a model or effort the caller left out, before the
+    global dispatch defaults. A chosen agent whose config names a model keeps
+    it: the folder rule is a default, the agent a deliberate pick.
     """
     payload = payload or {}
     kwargs = {}
@@ -4636,8 +4646,13 @@ def _spawn_kwargs(payload: dict | None, session_id: str = "") -> dict:
     # something is actually missing, so the common fully-specified dispatch does
     # not pay for a file read.
     stored = _load_settings() if not (payload.get("model") and payload.get("effort")) else {}
-    model = payload.get("model") or stored.get("dispatch-model") or ""
-    effort = payload.get("effort") or stored.get("dispatch-effort") or ""
+    rule = folder_model_rule(cwd, stored)["rule"] if cwd and stored else None
+    if rule and rule.get("model") and payload.get("agent") \
+            and _agent_model(str(payload["agent"]), cwd):
+        rule = {**rule, "model": ""}
+    rule = rule or {}
+    model = payload.get("model") or rule.get("model") or stored.get("dispatch-model") or ""
+    effort = payload.get("effort") or rule.get("effort") or stored.get("dispatch-effort") or ""
     engine = payload.get("engine") or stored.get("dispatch-engine") or ""
     if model:
         kwargs["model"] = model
@@ -4658,6 +4673,79 @@ def _spawn_kwargs(payload: dict | None, session_id: str = "") -> dict:
     if payload.get("pre_command"):
         kwargs["pre_command"] = str(payload["pre_command"])
     return kwargs
+
+
+# --- Model per folder ---
+# Settings key "folder-models": {"/abs/folder": {"model": "...", "effort": "..."}}.
+# A rule covers its folder and every folder below it; the deepest one wins, so a
+# project can differ from the workspace that holds it. Like OpenCode's
+# opencode.json found walking up from the project, kept in Quarterdeck because
+# kiro-cli has no per-folder model setting.
+FOLDER_MODELS_KEY = "folder-models"
+
+
+def _norm_folder(cwd: str) -> str:
+    p = os.path.expanduser((cwd or "").strip())
+    return p.rstrip("/") or "/" if p else ""
+
+
+def folder_model_rule(cwd: str, settings: dict | None = None) -> dict:
+    """The rule that applies to *cwd*: {"folder", "rule"}; both empty if none."""
+    settings = _load_settings() if settings is None else settings
+    rules = settings.get(FOLDER_MODELS_KEY) or {}
+    target = _norm_folder(cwd)
+    best = ""
+    if target and isinstance(rules, dict):
+        for folder in rules:
+            f = _norm_folder(folder)
+            if f and (target == f or target.startswith(f.rstrip("/") + "/")) and len(f) > len(best):
+                best = folder
+    rule = rules.get(best) if best else None
+    return {"folder": best, "rule": rule if isinstance(rule, dict) else None}
+
+
+def _agent_model(agent: str, cwd: str) -> str:
+    """The model an agent's own config names, or ""."""
+    for a in list_agents(cwd):
+        if a["name"] == agent and a.get("path"):
+            config = _read_agent_config(Path(a["path"])) or {}
+            m = config.get("model")
+            return m if isinstance(m, str) and m else ""
+    return ""
+
+
+@app.get("/api/folder-models")
+def get_folder_models(cwd: str = ""):
+    """All folder rules, and the one that applies to *cwd* when given."""
+    settings = _load_settings()
+    rules = settings.get(FOLDER_MODELS_KEY) or {}
+    out = {"rules": [{"folder": f, **r} for f, r in sorted(rules.items()) if isinstance(r, dict)]}
+    if cwd:
+        out["match"] = folder_model_rule(cwd, settings)
+    return out
+
+
+@app.post("/api/folder-models")
+def put_folder_model(payload: dict):
+    """Set the rule for one folder. Empty model and effort remove it."""
+    folder = _norm_folder(str(payload.get("folder") or ""))
+    if not folder or not os.path.isabs(folder):
+        return JSONResponse({"error": "folder must be an absolute path"}, status_code=400)
+    model = str(payload.get("model") or "")
+    effort = str(payload.get("effort") or "")
+    if model and model not in available_models():
+        return JSONResponse({"error": f"Unknown model: {model}"}, status_code=400)
+    if effort and effort not in tmux.EFFORTS:
+        return JSONResponse({"error": f"Unknown effort: {effort}"}, status_code=400)
+    settings = _load_settings()
+    rules = dict(settings.get(FOLDER_MODELS_KEY) or {})
+    if model or effort:
+        rules[folder] = {k: v for k, v in (("model", model), ("effort", effort)) if v}
+    else:
+        rules.pop(folder, None)
+    settings[FOLDER_MODELS_KEY] = rules
+    _save_settings(settings)
+    return {"ok": True, "rules": [{"folder": f, **r} for f, r in sorted(rules.items())]}
 
 
 def _as_string(value: str) -> str:
@@ -6616,7 +6704,7 @@ def dispatch_task(payload: dict):
     # on a background thread, and the pending entry shows up in /api/sessions
     # immediately so the card appears at once.
     result = tmux.spawn(cwd, task=" ".join(task.split()), wait=False,
-                        **_spawn_kwargs(payload))
+                        **_spawn_kwargs(payload, cwd=cwd))
     if not result.get("ok"):
         return {"error": result.get("error", "spawn failed")}
 
@@ -9589,7 +9677,7 @@ def _is_captain_session(sess: dict) -> bool:
     if sess.get("owner") and sess.get("owner") != "human":
         return True
     cwd = sess.get("cwd") or ""
-    if any(cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+    if is_hidden_session(cwd, sess.get("title") or ""):
         return True
     title = sess.get("title") or sess.get("name") or ""
     settings = _load_settings()
@@ -10341,7 +10429,8 @@ def get_usage():
 @app.get("/api/usage/detail")
 def get_usage_detail():
     """Credits for the Stats page: the sidebar summary, the last 30 days one by
-    one, and the 30-day total per project (deleted sessions included)."""
+    one, and the 30-day totals per project and per model (deleted sessions
+    included)."""
     from datetime import date, timedelta
     days = _usage_days()
     today = date.today()
@@ -10362,6 +10451,8 @@ def get_usage_detail():
         "last30": [{"day": d, "credits": round(days.get(d, 0.0), 2)} for d in last30],
         "total30": round(sum(days.get(d, 0.0) for d in last30), 2),
         "by_project": top,
+        "by_model": [{"model": m, "credits": round(c, 2)} for m, c in sorted(
+            usage_mod.per_model(first.isoformat()).items(), key=lambda kv: kv[1], reverse=True)],
     }
 
 
@@ -10501,7 +10592,7 @@ def search_archive(q: str = "", limit: int = 50, cwd: str = ""):
     def _hidden(e: dict) -> bool:
         if folder and not (e["cwd"] == folder or e["cwd"].startswith(folder + "/")):
             return True
-        return any(e["cwd"].startswith(p) for p in HIDDEN_CWD_PREFIXES)
+        return is_hidden_session(e["cwd"], e["title"])
 
     results = []
     seen: set[str] = set()
@@ -10846,10 +10937,10 @@ async def intake(req: Request):
             "template_id": snapshot_id,
         }))
         result = tmux.spawn(cwd, resume_id=resume_id, task=" ".join(task.split()),
-                            wait=False, **_spawn_kwargs(dispatch_payload))
+                            wait=False, **_spawn_kwargs(dispatch_payload, cwd=cwd))
     else:
         result = tmux.spawn(cwd, task=" ".join(task.split()), wait=False,
-                            **_spawn_kwargs(dispatch_payload))
+                            **_spawn_kwargs(dispatch_payload, cwd=cwd))
     if not result.get("ok"):
         return JSONResponse({"error": result.get("error", "spawn failed")}, status_code=500)
 

@@ -131,6 +131,7 @@ import {
 } from '../utils'
 import { IconStar, IconStarFilled, IconExpand, IconCollapse, IconMore, IconClose } from './Icons'
 import RightPane, { RP_TOOLS } from './RightPane'
+import { SessionModelPicker } from './FolderModel'
 
 function StackItem({ item, index, count, sessionId, setStack, onDelete, onMove }) {
   const notify = useToast()
@@ -3331,24 +3332,6 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                     {c.label}{c.needs_arg ? '…' : ''}
                   </button>
                 ))}
-                <select
-                  className="composer-select"
-                  value={session?.model || ""}
-                  onChange={(e) => changeModel(e.target.value)}
-                  title={session?.model ? `Active model: ${session.model} — switch for this session` : "Switch model for this session"}
-                >
-                  {!session?.model && <option value="">model…</option>}
-                  {(options.models || []).map(m => <option key={m} value={m}>{m}</option>)}
-                </select>
-                <select
-                  className="composer-select"
-                  value={session?.effort || ""}
-                  onChange={(e) => changeEffort(e.target.value)}
-                  title={session?.effort ? `Active effort: ${session.effort} — switch for this session` : "Switch thinking effort"}
-                >
-                  {!session?.effort && <option value="">effort…</option>}
-                  {(options.efforts || []).map(x => <option key={x} value={x}>{x}</option>)}
-                </select>
               </div>
                 <button className="composer-commands-arrow composer-commands-arrow-right"
                         onClick={() => { const el = document.querySelector('.composer-commands'); if (el) el.scrollBy({ left: 120, behavior: 'smooth' }) }}
@@ -3428,7 +3411,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                 <PasteAttachments attachments={attachments} onRemove={removeAttachment} />
               )}
               <button type="button" className="composer-chips-toggle"
-                      title={chipsOpen ? 'Hide controls' : 'Show controls (keys, model, effort)'}
+                      title={chipsOpen ? 'Hide controls' : 'Show controls (keys and commands)'}
                       onClick={() => setChipsOpen(v => { const next = !v; localStorage.setItem('detail-chips-open', next ? '1' : '0'); settingsApi.saveSettings({ 'detail-chips-open': next }).catch(() => {}); return next })}>
                 {chipsOpen ? '⌄' : '⌃'}
               </button>
@@ -3465,6 +3448,14 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                   }
                 }}
                 placeholder="Reply to this session…  (Enter to send, Shift+Enter for a new line)"
+              />
+              <SessionModelPicker
+                model={session?.model || ''}
+                effort={session?.effort || ''}
+                models={options.models || []}
+                efforts={options.efforts || []}
+                onModel={changeModel}
+                onEffort={changeEffort}
               />
               <button className="dispatch-btn" type="submit" aria-label="Send" disabled={(!draft.trim() && attachments.filter(a => !a.uploading).length === 0) || sending}>
                 {sending ? '…' : cliSendMode && cliStatus?.bound ? '↗ CLI' : '↗ Send'}
@@ -3568,14 +3559,6 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
           </ul>
         )}
       </div>
-      <div className="detail-meta" onClick={() => {
-        // The raw path, never the display form — the endpoint opens what it is given.
-        const cwd = detail?.cwd || session.cwd
-        if (!cwd) return
-        settingsApi.openFolder(cwd)
-          .then(d => { const e = errorOf(d); if (e) notify(`Could not open folder: ${e}`, 'error') })
-          .catch(() => notify('Could not open folder', 'error'))
-      }} title="Open in Finder">{showPath(detail) || showPath(session)}</div>
       {/* Steering delivery: which rules are configured for this session */}
       {delivery && delivery.expected_count > 0 && (
         <details className="detail-delivery">
@@ -3609,16 +3592,27 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
           ⚠ no steering rules configured
         </div>
       )}
-      {/* Which agent this session runs as. kiro-cli does not record it, so this
-          is only known for sessions Quarterdeck started. */}
-      {(detail?.agent || session.agent) && (
-        <div className="detail-meta detail-agent"
-             title="Agent this session was started with">
-          ⌥ {detail?.agent || session.agent}
-        </div>
-      )}
-      {/* Profile · duration · delete — one compact line on both desktop and mobile */}
+      {/* Folder · model · agent · profile · duration · delete: one line. */}
       <div className="detail-meta-strip">
+        <button type="button" className="detail-meta-strip-path" title="Open in Finder" onClick={() => {
+          // The raw path, never the display form — the endpoint opens what it is given.
+          const cwd = detail?.cwd || session.cwd
+          if (!cwd) return
+          settingsApi.openFolder(cwd)
+            .then(d => { const e = errorOf(d); if (e) notify(`Could not open folder: ${e}`, 'error') })
+            .catch(() => notify('Could not open folder', 'error'))
+        }}>{showPath(detail) || showPath(session)}</button>
+        {!canSend && session?.model && (
+          <span className="detail-meta-strip-item" title="Model this session last used">
+            {session.model}{session.effort ? ` · ${session.effort}` : ''}
+          </span>
+        )}
+        {/* kiro-cli does not record the agent; known for sessions Quarterdeck started. */}
+        {(detail?.agent || session.agent) && (
+          <span className="detail-meta-strip-item" title="Agent this session was started with">
+            ⌥ {detail?.agent || session.agent}
+          </span>
+        )}
         {(detail?.kiro_profile || session.kiro_profile) && (
           <span className="detail-meta-strip-profile" title="Kiro profile used for this session">
             ◉ {detail?.kiro_profile || session.kiro_profile}

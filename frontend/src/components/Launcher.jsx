@@ -9,6 +9,7 @@ import { timeAgo, showPath, STATUS_CONFIG } from '../utils'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import { PasteAttachments } from './PasteAttachments'
 import { IconSend, IconClock } from './Icons'
+import { FolderModelChip, useFolderModel } from './FolderModel'
 
 const QC_HISTORY_KEY = 'quick-create-history'
 const QC_HISTORY_LIMIT = 50
@@ -122,7 +123,7 @@ function FolderRecentSessions({ cwd, onOpenSession, onResumeSession, onClose }) 
   )
 }
 
-function QuickCreate({ onDispatch, suggestion, sessions, onOpenSession, onResumeSession }) {
+function QuickCreate({ onDispatch, suggestion, sessions, onOpenSession, onResumeSession, options }) {
   const [task, setTask] = useState('')
   const [qcHistory, setQcHistory] = useState(readQCHistory)
   const [qcHistIdx, setQcHistIdx] = useState(-1)
@@ -136,6 +137,7 @@ function QuickCreate({ onDispatch, suggestion, sessions, onOpenSession, onResume
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyIdx, setHistoryIdx] = useState(-1)
   const [recentOpen, setRecentOpen] = useState(false)
+  const [modelOpen, setModelOpen] = useState(false)
   const inputRef = useRef(null)
   const wrapRef = useRef(null)
   const {
@@ -225,6 +227,7 @@ function QuickCreate({ onDispatch, suggestion, sessions, onOpenSession, onResume
       if (wrapRef.current && !wrapRef.current.contains(e.target)) {
         setFolderOpen(false)
         setHistoryOpen(false)
+        setModelOpen(false)
       }
     }
     document.addEventListener('mousedown', onDown)
@@ -338,6 +341,14 @@ function QuickCreate({ onDispatch, suggestion, sessions, onOpenSession, onResume
           placeholder="What should the agent do?"
           autoComplete="off"
           spellCheck="false"
+        />
+
+        <FolderModelChip
+          cwd={effectiveCwd}
+          models={options?.models || []}
+          efforts={options?.efforts || []}
+          open={modelOpen}
+          onToggle={() => { setModelOpen(v => !v); setFolderOpen(false); setHistoryOpen(false); setRecentOpen(false) }}
         />
 
         <button
@@ -850,6 +861,9 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
   const [showPre, setShowPre] = useState(false)
   const [recording, setRecording] = useState(false)
   const [suggested, setSuggested] = useState(null)
+  // The folder's model rule, shown as the "default" choice so the launch is
+  // not a surprise; the backend applies it when model is left empty.
+  const [folderRule] = useFolderModel(cwd || suggested?.path || '')
   // Template picker
   const [showTemplatePicker, setShowTemplatePicker] = useState(false)
   const [templates, setTemplates] = useState(null) // null = not loaded yet
@@ -1039,11 +1053,11 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
           ))}
         </select>
         <select className="launcher-select" value={model} onChange={(e) => setModel(e.target.value)} title="Model">
-          <option value="">default model</option>
+          <option value="">{folderRule.rule?.model ? `folder: ${folderRule.rule.model}` : 'default model'}</option>
           {(options.models || []).map(m => <option key={m} value={m}>{m}</option>)}
         </select>
         <select className="launcher-select" value={effort} onChange={(e) => setEffort(e.target.value)} title="Thinking effort">
-          <option value="">default effort</option>
+          <option value="">{folderRule.rule?.effort ? `folder: ${folderRule.rule.effort}` : 'default effort'}</option>
           {(options.efforts || []).map(x => <option key={x} value={x}>{x}</option>)}
         </select>
         <button type="button" className="launcher-cancel" onClick={() => setShowPre(v => !v)}

@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getJSON } from '../api/client'
 
 const fmt = (n) => (n >= 100 ? Math.round(n).toString() : n.toFixed(n >= 10 ? 1 : 2))
+// Label above a daily bar: whole numbers from 10 up, one decimal below.
+const short = (n) => (n >= 10 ? Math.round(n).toString() : n < 0.1 ? '<.1' : n.toFixed(1))
 
 // Credits in Stats: kiro-cli records what every turn cost. The backend keeps
 // 35 days of per-day totals (deleted sessions included), so this section shows
@@ -43,12 +45,19 @@ export default function StatsCredits({ onOpenFolder }) {
       <div className="stats-credits-chart" role="img" aria-label="Credits per day, last 30 days">
         {u.last30.map(d => (
           <div key={d.day} className="stats-credits-col" title={`${label(d.day)}: ${fmt(d.credits)} credits`}>
+            {d.credits > 0 && <span className="stats-credits-num">{short(d.credits)}</span>}
             <div
               className={`stats-credits-bar ${d.day === today ? 'today' : ''}`}
-              style={{ height: `${Math.max((d.credits / max) * 100, d.credits ? 3 : 0)}%` }}
+              style={{ height: `calc((100% - 16px) * ${Math.max(d.credits / max, d.credits ? 0.03 : 0)})` }}
             />
           </div>
         ))}
+      </div>
+      <div className="stats-credits-days" aria-hidden="true">
+        {u.last30.map(d => {
+          const dt = new Date(d.day + 'T12:00:00')
+          return <span key={d.day} className={dt.getDay() === 1 || d.day === today ? 'mark' : ''}>{dt.getDate()}</span>
+        })}
       </div>
       <div className="stats-credits-axis">
         <span>{label(u.last30[0].day)}</span>
@@ -65,6 +74,23 @@ export default function StatsCredits({ onOpenFolder }) {
                   <div className="stats-bar-fill credits" style={{ width: `${(p.credits / top) * 100}%` }} />
                 </div>
                 <span className="stats-bar-count wide">{fmt(p.credits)}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {(u.by_model || []).length > 0 && (
+        <>
+          <h4 className="stats-credits-sub stats-credits-sub-gap">By model, last 30 days</h4>
+          <div className="stats-bars">
+            {u.by_model.map(m => (
+              <div key={m.model} className="stats-bar-row">
+                <span className="stats-bar-label" title={m.model === 'unknown' ? 'Deleted sessions read before models were recorded' : m.model}>{m.model}</span>
+                <div className="stats-bar-track">
+                  <div className="stats-bar-fill credits-model" style={{ width: `${(m.credits / u.by_model[0].credits) * 100}%` }} />
+                </div>
+                <span className="stats-bar-count wide">{fmt(m.credits)}</span>
+                <span className="stats-bar-share">{Math.round((m.credits / Math.max(u.total30, 0.01)) * 100)}%</span>
               </div>
             ))}
           </div>

@@ -1360,8 +1360,22 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 .stats-credits-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--bg); }
 .stats-credits-value { font-size: 22px; font-weight: 650; color: var(--text-strong); font-variant-numeric: tabular-nums; }
 .stats-credits-label { font-size: 12.5px; color: var(--text-dim); margin-top: 2px; }
-.stats-credits-chart { display: flex; align-items: flex-end; gap: 3px; height: 96px; padding: 4px 0; border-bottom: 1px solid var(--border); }
-.stats-credits-col { flex: 1; min-width: 3px; height: 100%; display: flex; align-items: flex-end; }
+.stats-credits-chart { container-type: inline-size; display: flex; align-items: flex-end; gap: 3px; height: 132px; padding: 4px 0 0; border-bottom: 1px solid var(--border); }
+/* Bar heights are % of the column minus the label line above them. */
+.stats-credits-col { flex: 1; min-width: 3px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; }
+.stats-credits-num { display: block; text-align: center; font-size: 10.5px; line-height: 14px; margin-bottom: 2px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: visible; letter-spacing: -0.02em; }
+.stats-credits-col:hover .stats-credits-num { color: var(--text-strong); }
+.stats-credits-days { display: flex; gap: 3px; margin-top: 4px; }
+.stats-credits-days span { flex: 1; min-width: 3px; text-align: center; font-size: 10.5px; color: color-mix(in srgb, var(--text-dim) 60%, transparent); font-variant-numeric: tabular-nums; }
+.stats-credits-days span.mark { color: var(--text-dim); font-weight: 600; }
+/* Narrow: 30 labels don't fit; keep day numbers for Mondays and today only. */
+@container (max-width: 520px) {
+  .stats-credits-num { font-size: 9px; letter-spacing: -0.04em; }
+}
+@media (max-width: 700px) {
+  .stats-credits-days span:not(.mark) { visibility: hidden; }
+  .stats-credits-num { display: none; }
+}
 .stats-credits-bar { width: 100%; border-radius: 3px 3px 0 0; background: color-mix(in srgb, var(--accent) 40%, transparent); }
 .stats-credits-col:hover .stats-credits-bar { background: color-mix(in srgb, var(--accent) 65%, transparent); }
 .stats-credits-bar.today { background: var(--accent); }
@@ -1373,3 +1387,116 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 @media (max-width: 640px) {
   .stats-credits-cards { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ── Composer: model per folder ───────────────────────────────────────── */
+.qc-model-btn {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  margin-right: 4px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.qc-model-btn:hover { background: var(--hover); color: var(--text-strong); }
+.qc-model-btn.set { color: var(--text-strong); }
+.qc-model-btn.active { background: var(--accent-bg); color: var(--accent); }
+.qc-model-name { overflow: hidden; text-overflow: ellipsis; }
+.qc-model-effort { font-size: 11.5px; color: var(--text-dim); border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; }
+.qc-model-menu {
+  position: absolute;
+  right: 8px;
+  top: calc(100% + 6px);
+  z-index: 40;
+  width: min(340px, calc(100vw - 32px));
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow-md);
+}
+.qc-model-head { padding: 6px 8px 8px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.qc-model-title { font-size: 13.5px; font-weight: 600; color: var(--text-strong); }
+.qc-model-hint { font-size: 12.5px; color: var(--text-dim); margin-top: 3px; line-height: 1.4; }
+.qc-model-list { display: flex; flex-direction: column; }
+.qc-model-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.qc-model-item:hover:not(:disabled) { background: var(--hover); }
+.qc-model-item.on { background: var(--selected); color: var(--text-strong); font-weight: 550; }
+.qc-model-item:disabled { cursor: default; opacity: 0.6; }
+.qc-model-sub { font-size: 12px; color: var(--text-dim); font-weight: 400; }
+.qc-model-effort-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 4px; border-top: 1px solid var(--border); margin-top: 4px; font-size: 13px; color: var(--text-dim); }
+@media (max-width: 640px) {
+  .qc-model-btn { max-width: 110px; padding: 6px; }
+}
+.stats-credits-sub-gap { margin-top: 18px; }
+/* Same padding for every row, so rows that open no folder line up too. */
+.stats-credits .stats-bar-row { padding: 2px 4px; border-radius: 4px; }
+.stats-bar-fill.credits-model { background: color-mix(in srgb, var(--accent) 60%, var(--info)); }
+.stats-bar-share { font-size: 12px; color: var(--text-dim); width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ── Composer: model of the running session ───────────────────────────── */
+.composer-row { position: relative; }
+.composer-row .session-model { grid-column: 2; grid-row: 3; justify-self: start; position: static; }
+.session-model-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  max-width: 240px; height: 30px; padding: 0 10px;
+  border: none; border-radius: 9px; background: none;
+  font: inherit; font-size: 12.5px; color: var(--text-dim);
+  cursor: pointer; white-space: nowrap;
+}
+.session-model-btn:hover { background: var(--hover); color: var(--text-strong); }
+.session-model-btn.active { background: var(--accent-bg); color: var(--accent); }
+.session-model-pending { color: var(--accent); }
+.session-model-menu { position: fixed; top: auto; bottom: 80px; left: 8px; right: auto; z-index: 60; }
+.detail-meta-model { color: var(--text-dim); }
+
+/* Finished header in a narrow sidebar: one line. The label gives way first
+   (ellipsis), the sort buttons keep their size; below ~230px they tighten. */
+.sidebar { container-type: inline-size; container-name: sidebar; }
+.sb-group-sortable { gap: 6px; white-space: nowrap; }
+.sb-group-sortable > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sb-sort { flex: none; }
+.sb-sort-btn { white-space: nowrap; }
+@container sidebar (max-width: 250px) {
+  .sb-group-sortable { gap: 4px; }
+  .sb-sort-btn { padding: 1px 3px; font-size: 10.5px; }
+}
+@container sidebar (max-width: 210px) {
+  .sb-group-sortable .sb-count { display: none; }
+}
+
+/* Footer under the chat: one line, items separated by a dot. */
+.detail-meta-strip { gap: 0; row-gap: 2px; font-size: 12px; margin-top: 8px; padding-top: 6px; }
+.detail-meta-strip > * + *:not(.detail-delete-btn)::before { content: "·"; margin: 0 8px; color: var(--border-strong); }
+.detail-meta-strip-path {
+  border: none; background: none; padding: 0; cursor: pointer;
+  font-family: var(--font-mono); font-size: 12px; color: var(--text-dim);
+  max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.detail-meta-strip-path:hover { color: var(--accent); }
+.detail-meta-strip-item { white-space: nowrap; font-family: var(--font-mono); }
+.detail-meta-strip .detail-delete-btn { font-size: 12px; }
