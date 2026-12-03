@@ -40,7 +40,7 @@ from .cache import LruCache
 from .logs import rotate_if_big
 from .config import (
     AGENTS_DIR, BUILTIN_AGENTS, CAPTURE_LINES, DEFAULT_AGENT_KEY, CORRECTIONS_DIR, DELIVERY_DIR, EFFORTS,
-    GATES_DIR, HIDDEN_CWD_PREFIXES, KIRO_CLI_SETTINGS, MAX_CAPTURE_LINES, OWNERS_DIR, PORT, QUICK_COMMANDS,
+    GATES_DIR, HIDDEN_CWD_PREFIXES, is_hidden_session, KIRO_CLI_SETTINGS, MAX_CAPTURE_LINES, OWNERS_DIR, PORT, QUICK_COMMANDS,
     PASTES_DIR, PASTE_MIN_CHARS, PASTE_MIN_LINES, PASTE_RETENTION_DAYS,
     RECENT_SESSIONS_LIMIT, REMOTE_PORT, STATE_DIR, STACKS_DIR,
     SESSIONS_DIR, CREW_SESSIONS_DIR, TAIL_LINES, TERMINALS, VITE_PORT, WORKSPACE_AGENTS_SUBDIR,
@@ -2292,8 +2292,8 @@ def _do_sessions_scan() -> dict:
 
         raw_cwd = meta.get("cwd") or ""
 
-        # Hide KiroCrew background/infrastructure sessions (no user work in them)
-        if any(raw_cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker.
+        if is_hidden_session(raw_cwd, meta.get("title") or ""):
             continue
 
         raw_title = clean_title(meta_title(meta) or "Untitled", session_id) or "Untitled"
@@ -2366,7 +2366,9 @@ def _do_sessions_scan() -> dict:
             continue
 
         raw_cwd = meta.get("cwd") or ""
-        if any(raw_cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+
+        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker.
+        if is_hidden_session(raw_cwd, meta.get("title") or ""):
             continue
 
         raw_title = clean_title(meta_title(meta) or "Untitled", session_id)
@@ -2423,8 +2425,8 @@ def _do_sessions_scan() -> dict:
 
         raw_cwd = meta.get("cwd") or ""
 
-        # Hide KiroCrew background/infrastructure sessions (no user work in them)
-        if any(raw_cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker.
+        if is_hidden_session(raw_cwd, meta.get("title") or ""):
             continue
 
         raw_title = clean_title(meta_title(meta) or "Untitled", session_id)
@@ -2473,7 +2475,9 @@ def _do_sessions_scan() -> dict:
             continue
 
         raw_cwd = meta.get("cwd") or ""
-        if any(raw_cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+
+        # Infrastructure: KiroCrew workers and Quarterdeck's own summary worker.
+        if is_hidden_session(raw_cwd, meta.get("title") or ""):
             continue
 
         raw_title = meta.get("title") or "Untitled"
@@ -9672,7 +9676,7 @@ def _is_captain_session(sess: dict) -> bool:
     if sess.get("owner") and sess.get("owner") != "human":
         return True
     cwd = sess.get("cwd") or ""
-    if any(cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+    if is_hidden_session(cwd, sess.get("title") or ""):
         return True
     title = sess.get("title") or sess.get("name") or ""
     settings = _load_settings()
@@ -10587,7 +10591,7 @@ def search_archive(q: str = "", limit: int = 50, cwd: str = ""):
     def _hidden(e: dict) -> bool:
         if folder and not (e["cwd"] == folder or e["cwd"].startswith(folder + "/")):
             return True
-        return any(e["cwd"].startswith(p) for p in HIDDEN_CWD_PREFIXES)
+        return is_hidden_session(e["cwd"], e["title"])
 
     results = []
     seen: set[str] = set()

@@ -6,6 +6,14 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-03
 
+### Summary worker sessions hidden
+
+**Why**: every one-line summary showed up in the sidebar as a chat titled "Summarise what this agent session accomplished…". The summary worker (`acp_worker`) runs one kiro-cli ACP session and sends each summary prompt to it; kiro-cli writes that session to disk like any other, in the home folder.
+
+**Fix** (`backend/config.py`, `backend/acp_worker.py`, `backend/api.py`): the worker now starts its session in `~/.osa-kiro/worker`, and `is_hidden_session(cwd, title)` hides that folder, the KiroCrew folders as before, and older summary sessions by the start of their prompt. Used by the four session lists, the archive and the "machine-owned" check. Tests: `TestHiddenSessions`.
+
+**Not changed**: the daily gap check (`~/.local/bin/daily-gap-check.sh`, launchd 07:00) failed every run since 2026-12-02 with `InvalidModelError` for `claude-haiku-4.5`: it ran without `--model`, and that model was retired. Fixed outside the repo by adding `--model claude-haiku-5.5` (backup `daily-gap-check.sh.bak-20261203`); the 2026-12-03 note was written on the first run. `exchange-triage.sh`, `inbox-triage.sh`, `hot-refresh.sh`, `quarterly-assessment.sh`, `vault-index.sh` and `generate-italian-content.sh` also call kiro-cli without `--model`.
+
 ### Model per folder; credits per model
 
 **Why**: most credits go to a few expensive turns (Opus 5.5 averaged 8.1 credits per turn over 30 days, auto 0.44) and to Sonnet 4.6 in two folders. A model per folder, chosen once, is the cheapest lever; a per-step router would lose the prompt cache on every switch. OpenCode (studied at `1a8580d7`) has the same idea as `opencode.json` found walking up from the project, and no task router.

@@ -108,7 +108,11 @@ def _spawn() -> tuple["ACPSession", str]:  # type: ignore[name-defined]
                       env=_internal_auth().env())
     sess.start()
     sess.initialize(client_name="quarterdeck-worker")
-    sid = sess.new_session(cwd=str(Path.home()))
+    # A folder of its own: the session files this leaves are hidden from the
+    # lists by HIDDEN_CWD_PREFIXES instead of showing up as "Summarise ..." chats.
+    from .config import WORKER_CWD
+    WORKER_CWD.mkdir(parents=True, exist_ok=True)
+    sid = sess.new_session(cwd=str(WORKER_CWD))
     log.debug("acp_worker: spawned new session %s", sid)
     return sess, sid
 

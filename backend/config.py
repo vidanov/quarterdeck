@@ -38,11 +38,31 @@ CREW_SESSIONS_DIR = Path.home() / ".kiro" / "crew" / "sessions"
 # sidebar. KiroCrew spawns background agents (research workers, cron runs, _bg)
 # as kiro-cli processes, which create session files here with no title and a
 # kirocrew workspace path. They are infrastructure, not user work.
+# Quarterdeck's own background kiro-cli (one-line summaries) runs here, so its
+# session files are recognisable and stay out of the lists.
+WORKER_CWD = Path.home() / ".osa-kiro" / "worker"
 HIDDEN_CWD_PREFIXES: tuple[str, ...] = (
     str(Path.home() / "workplace" / "kirocrew-workspace"),
     str(Path.home() / ".kiro" / "crew" / "workspace"),
     str(Path.home() / ".kirocrew" / "workspace"),
 )
+# Sessions the summary worker made before it had its own folder ran in the home
+# folder; their prompt (and so their title) gives them away.
+HIDDEN_TITLE_PREFIXES: tuple[str, ...] = (
+    "Summarise what this agent session accomplished",
+)
+
+
+def is_hidden_session(cwd: str, title: str = "") -> bool:
+    """Infrastructure sessions: KiroCrew workers and Quarterdeck's own worker."""
+    cwd = cwd or ""
+    # WORKER_CWD read at call time: tests move the state folder.
+    if cwd.startswith(str(WORKER_CWD)) or any(cwd.startswith(p) for p in HIDDEN_CWD_PREFIXES):
+        return True
+    t = (title or "").lstrip()
+    return any(t.startswith(p) for p in HIDDEN_TITLE_PREFIXES)
+
+
 POLL_INTERVAL = 2.0  # seconds between status checks
 RECENT_SESSIONS_LIMIT = 20  # max sessions to show in grid
 TAIL_LINES = 50  # lines to read from end of .jsonl for status detection

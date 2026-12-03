@@ -2372,3 +2372,29 @@ class TestFolderModels:
             assert api.put_folder_model({"folder": "/w", "model": "gpt-nope"}).status_code == 400
             api.put_folder_model({"folder": "/work/x", "model": ""})
             assert store["folder-models"] == {}
+
+
+class TestHiddenSessions:
+    """Quarterdeck's own summary worker never shows up as a chat."""
+
+    def test_worker_folder_and_summary_prompt_are_hidden(self):
+        from backend.config import WORKER_CWD, is_hidden_session
+        assert is_hidden_session(str(WORKER_CWD), "anything")
+        assert is_hidden_session(str(Path.home()),
+                                 "Summarise what this agent session accomplished in ONE short sentence (")
+        assert not is_hidden_session(str(Path.home()), "Summarise the meeting notes")
+        assert not is_hidden_session("/work/proj", "ping")
+
+    def test_archive_skips_summary_sessions(self, tmp_path):
+        d = tmp_path / "sessions"
+        d.mkdir()
+        for sid, title in (("a1000000-0000-0000-0000-000000000001", "Summarise what this agent session accomplished in ONE"),
+                           ("a1000000-0000-0000-0000-000000000002", "real work")):
+            (d / f"{sid}.json").write_text(json.dumps({"session_id": sid, "title": title, "cwd": "/w",
+                                                       "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"}))
+        api._archive_index.clear()
+        with patch.object(api, "SESSIONS_DIR", d), \
+             patch.object(api.v3mod, "all_v3_sessions", return_value=[]), \
+             patch.object(api.search_mod, "search", return_value=[]):
+            r = api.search_archive(limit=20)
+        assert [s["title"] for s in r["sessions"]] == ["real work"]
