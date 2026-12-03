@@ -116,11 +116,21 @@ export function SessionModelPicker({ model, effort, models = [], efforts = [], o
     return () => clearTimeout(t)
   }, [pending])
 
+  // The composer footer scrolls (overflow: auto), so an absolute menu would be
+  // cut off at its top edge. The menu is fixed to the viewport instead, above
+  // the button, and never taller than the space there.
+  const [pos, setPos] = useState(null)
+  const toggle = (e) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    setPos({ left: Math.max(8, r.left), bottom: window.innerHeight - r.top + 6, maxHeight: Math.max(160, r.top - 16) })
+    setOpen(v => !v)
+  }
+
   const shown = pending || model
   return (
     <div className="session-model" ref={ref}>
       <button type="button" className={`session-model-btn${open ? ' active' : ''}`}
-              onClick={() => setOpen(v => !v)}
+              onClick={toggle}
               title={pending ? `Switching to ${pending}…` : shown ? `Model: ${shown}${effort ? `, effort ${effort}` : ''}. Click to switch` : 'Switch model'}
               aria-expanded={open}>
         <span className="qc-model-name">{shown || 'model'}</span>
@@ -129,7 +139,7 @@ export function SessionModelPicker({ model, effort, models = [], efforts = [], o
         <span className="qc-prefix-arrow">▾</span>
       </button>
       {open && (
-        <div className="qc-model-menu session-model-menu" role="dialog" aria-label="Model for this session">
+        <div className="qc-model-menu session-model-menu" role="dialog" aria-label="Model for this session" style={pos || undefined}>
           <div className="qc-model-head">
             <div className="qc-model-title">Model for this session</div>
             <div className="qc-model-hint">Applies from the next turn. A switch drops the prompt cache, so the next turn reads the whole context again.</div>

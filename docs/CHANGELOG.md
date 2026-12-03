@@ -6,6 +6,16 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-03
 
+### Daily credit bars with values; one-line chat footer; sort buttons in a narrow sidebar
+
+**Credits chart** (`StatsCredits.jsx`, `shell.css`): each day with credits shows its value above the bar (whole numbers from 10, one decimal below), and a row of day numbers sits under the bars, Mondays and today in bold. Bars scale within the space under the labels. Below 700 px the values hide and only Mondays and today keep a day number. Rows in "By project" and "By model" share one padding, so "Unknown folder", which opens nothing, lines up with the rest.
+
+**Chat footer** (`DetailPanel.jsx`, `shell.css`): the folder path, the agent and the profile, duration and Auto line were three rows. They are one line now, separated by dots; the path opens the folder and truncates with an ellipsis. A session that is not running shows its last model there.
+
+**Sidebar sort header** (`shell.css`): the sidebar is a size container. Below 250 px the Recent/Folder/Status buttons shrink, below 210 px the count hides, so the header stays on one line.
+
+**Model menu in the composer** (`FolderModel.jsx`, `shell.css`): the composer footer scrolls, which cut the upward menu off at its top edge. The menu is now fixed to the viewport above the button, as tall as the space there allows.
+
 ### Model of the session, visible and switchable in the chat
 
 **Why**: the model and effort selects sat at the end of the composer's hidden command strip (behind the ⌃ toggle), so the model of a chat was not visible.

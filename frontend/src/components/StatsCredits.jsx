@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { getJSON } from '../api/client'
 
 const fmt = (n) => (n >= 100 ? Math.round(n).toString() : n.toFixed(n >= 10 ? 1 : 2))
+// Label above a daily bar: whole numbers from 10 up, one decimal below.
+const short = (n) => (n >= 10 ? Math.round(n).toString() : n < 0.1 ? '<.1' : n.toFixed(1))
 
 // Credits in Stats: kiro-cli records what every turn cost. The backend keeps
 // 35 days of per-day totals (deleted sessions included), so this section shows
@@ -43,12 +45,19 @@ export default function StatsCredits({ onOpenFolder }) {
       <div className="stats-credits-chart" role="img" aria-label="Credits per day, last 30 days">
         {u.last30.map(d => (
           <div key={d.day} className="stats-credits-col" title={`${label(d.day)}: ${fmt(d.credits)} credits`}>
+            {d.credits > 0 && <span className="stats-credits-num">{short(d.credits)}</span>}
             <div
               className={`stats-credits-bar ${d.day === today ? 'today' : ''}`}
-              style={{ height: `${Math.max((d.credits / max) * 100, d.credits ? 3 : 0)}%` }}
+              style={{ height: `calc((100% - 16px) * ${Math.max(d.credits / max, d.credits ? 0.03 : 0)})` }}
             />
           </div>
         ))}
+      </div>
+      <div className="stats-credits-days" aria-hidden="true">
+        {u.last30.map(d => {
+          const dt = new Date(d.day + 'T12:00:00')
+          return <span key={d.day} className={dt.getDay() === 1 || d.day === today ? 'mark' : ''}>{dt.getDate()}</span>
+        })}
       </div>
       <div className="stats-credits-axis">
         <span>{label(u.last30[0].day)}</span>

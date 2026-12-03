@@ -3559,14 +3559,6 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
           </ul>
         )}
       </div>
-      <div className="detail-meta" onClick={() => {
-        // The raw path, never the display form — the endpoint opens what it is given.
-        const cwd = detail?.cwd || session.cwd
-        if (!cwd) return
-        settingsApi.openFolder(cwd)
-          .then(d => { const e = errorOf(d); if (e) notify(`Could not open folder: ${e}`, 'error') })
-          .catch(() => notify('Could not open folder', 'error'))
-      }} title="Open in Finder">{showPath(detail) || showPath(session)}{!canSend && session?.model ? <span className="detail-meta-model" title="Model this session last used"> · {session.model}{session.effort ? ` (${session.effort})` : ''}</span> : null}</div>
       {/* Steering delivery: which rules are configured for this session */}
       {delivery && delivery.expected_count > 0 && (
         <details className="detail-delivery">
@@ -3600,16 +3592,27 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
           ⚠ no steering rules configured
         </div>
       )}
-      {/* Which agent this session runs as. kiro-cli does not record it, so this
-          is only known for sessions Quarterdeck started. */}
-      {(detail?.agent || session.agent) && (
-        <div className="detail-meta detail-agent"
-             title="Agent this session was started with">
-          ⌥ {detail?.agent || session.agent}
-        </div>
-      )}
-      {/* Profile · duration · delete — one compact line on both desktop and mobile */}
+      {/* Folder · model · agent · profile · duration · delete: one line. */}
       <div className="detail-meta-strip">
+        <button type="button" className="detail-meta-strip-path" title="Open in Finder" onClick={() => {
+          // The raw path, never the display form — the endpoint opens what it is given.
+          const cwd = detail?.cwd || session.cwd
+          if (!cwd) return
+          settingsApi.openFolder(cwd)
+            .then(d => { const e = errorOf(d); if (e) notify(`Could not open folder: ${e}`, 'error') })
+            .catch(() => notify('Could not open folder', 'error'))
+        }}>{showPath(detail) || showPath(session)}</button>
+        {!canSend && session?.model && (
+          <span className="detail-meta-strip-item" title="Model this session last used">
+            {session.model}{session.effort ? ` · ${session.effort}` : ''}
+          </span>
+        )}
+        {/* kiro-cli does not record the agent; known for sessions Quarterdeck started. */}
+        {(detail?.agent || session.agent) && (
+          <span className="detail-meta-strip-item" title="Agent this session was started with">
+            ⌥ {detail?.agent || session.agent}
+          </span>
+        )}
         {(detail?.kiro_profile || session.kiro_profile) && (
           <span className="detail-meta-strip-profile" title="Kiro profile used for this session">
             ◉ {detail?.kiro_profile || session.kiro_profile}
