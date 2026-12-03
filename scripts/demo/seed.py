@@ -213,7 +213,7 @@ def write(home: Path, running_pid: int | None = None) -> None:
     home.mkdir(parents=True, exist_ok=True)
     marker = home / ".qd-demo-home"
     if not marker.exists():
-        if any(p.name != "tmux" for p in home.iterdir()):
+        if any(home.iterdir()):
             raise SystemExit(f"{home} is not empty and not a demo home; pick a new folder")
         marker.write_text("Quarterdeck demo home, written by scripts/demo/seed.py\n")
     cli = home / ".kiro" / "sessions" / "cli"
