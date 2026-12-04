@@ -1763,7 +1763,8 @@ body {
 }
 .composer-input {
   flex: 1 1 auto;
-  resize: vertical;
+  /* Height follows the text (useAutoGrow), up to max-height, then scrolls. */
+  resize: none;
   font: inherit;
   font-size: 13px;
   padding: 7px 9px;

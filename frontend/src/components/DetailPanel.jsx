@@ -9,6 +9,7 @@ import * as cliApi from '../api/cli'
 import { useCLI } from '../hooks/useCLI'
 import * as shellsApi from '../api/shells'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
+import useAutoGrow from '../hooks/useAutoGrow'
 import { PasteAttachments } from './PasteAttachments'
 import SideChat from './SideChat'
 import { DocCard } from './DocCard'
@@ -737,6 +738,7 @@ function ContextPct({ pct, onCompact }) {
 // chat comes up and the full composer takes over.
 function EarlyComposer({ value, onChange, onSend, attachments, onPaste, onRemove }) {
   const ref = useRef(null)
+  const growRef = useAutoGrow(ref)
   useEffect(() => { ref.current?.focus() }, [])
   const ready = attachments.filter(a => !a.uploading)
   const uploading = attachments.length > ready.length
@@ -749,7 +751,7 @@ function EarlyComposer({ value, onChange, onSend, attachments, onPaste, onRemove
   return (
     <form className="composer-row" onSubmit={submit}>
       {attachments.length > 0 && <PasteAttachments attachments={attachments} onRemove={onRemove} />}
-      <textarea ref={ref} className="composer-input" rows={2} value={value}
+      <textarea ref={growRef} className="composer-input" rows={2} value={value}
                 placeholder="Starting… type now, it sends as soon as the session is ready"
                 onChange={e => onChange(e.target.value)}
                 onPaste={onPaste}
@@ -978,6 +980,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   }, [])
   const termRef = useRef(null)
   const draftRef = useRef(null)
+  const draftGrowRef = useAutoGrow(draftRef)
   // Transcript with seq numbers for branch-at-turn
   const [messages, setMessages] = useState(null)
   const [loadingMessages, setLoadingMessages] = useState(false)
@@ -3416,7 +3419,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                 {chipsOpen ? '⌄' : '⌃'}
               </button>
               <textarea
-                ref={draftRef}
+                ref={draftGrowRef}
                 className="composer-input"
                 rows={expanded ? 3 : 2}
                 defaultValue={draft}
