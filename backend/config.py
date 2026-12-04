@@ -198,14 +198,29 @@ ADOPT_LIMIT = int(os.environ.get("QUARTERDECK_ADOPT_LIMIT", "8"))
 DEAD_PANE_TTL = float(os.environ.get("QUARTERDECK_DEAD_PANE_TTL", 24 * 3600))
 
 
+# (TMUX_CONF, TMUX_CONF_MANAGED) -> argv, once that config has been checked.
+# Keyed rather than a single flag so a test that points TMUX_CONF elsewhere
+# gets its own check.
+_tmux_argv_checked: dict[tuple, list[str]] = {}
+
+
 def tmux_base_argv() -> list[str]:
     """argv prefix for every tmux call: the binary plus our server config.
 
     Writes the config on first use. A missing or unwritable state directory is
     not worth failing a spawn over — the flag is simply dropped.
+
+    The file is checked once per process. Every tmux call used to open, read
+    and compare it, several times a second per session on the poll path.
+    Failures are not remembered, so a state folder that becomes writable is
+    picked up on the next call.
     """
     if TMUX_CONF is None:
         return ["tmux"]
+    key = (TMUX_CONF, TMUX_CONF_MANAGED)
+    known = _tmux_argv_checked.get(key)
+    if known is not None:
+        return list(known)
     if TMUX_CONF_MANAGED:
         try:
             if not TMUX_CONF.exists() or TMUX_CONF.read_text() != TMUX_CONF_BODY:
@@ -215,7 +230,9 @@ def tmux_base_argv() -> list[str]:
             return ["tmux"]
     elif not TMUX_CONF.is_file():
         return ["tmux"]
-    return ["tmux", "-f", str(TMUX_CONF)]
+    argv = ["tmux", "-f", str(TMUX_CONF)]
+    _tmux_argv_checked[key] = argv
+    return list(argv)
 SPAWN_TIMEOUT = 45.0  # seconds to wait for kiro-cli to report its session id.
 # Generous on purpose: correlation runs on a background thread, so waiting costs
 # nothing, and a shell prelude (login shell + nvm/venv) can push startup past 15s.
@@ -328,12 +345,13 @@ def migrate_settings() -> list[str]:
 
 
 def read_settings() -> dict:
-    """Shared settings, or {} if the file is absent or unreadable."""
-    import json
-    try:
-        return json.loads(SETTINGS_FILE.read_text())
-    except (json.JSONDecodeError, OSError, ValueError):
-        return {}
+    """Shared settings, or {} if the file is absent or unreadable.
+
+    Parsed once per change: the screenshot poll asks for its folder every few
+    seconds. A copy, like api._load_settings.
+    """
+    from .cache import cached_json
+    return cached_json(SETTINGS_FILE, {})
 
 
 MODELS_TTL = 600.0  # entitlements change rarely; a spawn should not wait on this

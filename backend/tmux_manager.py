@@ -21,7 +21,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .cache import LruCache
+from .cache import LruCache, cached_json
 from .config import (
     CAPTURE_LINES,
     DEFAULT_COLS,
@@ -59,6 +59,10 @@ from .config import (
 
 class TmuxError(RuntimeError):
     """A tmux command failed."""
+
+
+class TmuxTimeout(TmuxError):
+    """A tmux command did not answer within its timeout."""
 
 
 # --- tmux primitives ---
@@ -111,7 +115,7 @@ def _tmux(*args: str, check: bool = True, timeout: float = 10) -> str:
     except FileNotFoundError:
         raise TmuxError("tmux not installed — brew install tmux")
     except subprocess.TimeoutExpired:
-        raise TmuxError(f"tmux {' '.join(args)} timed out")
+        raise TmuxTimeout(f"tmux {' '.join(args)} timed out")
     if check and result.returncode != 0:
         raise TmuxError(f"tmux {' '.join(args)}: {result.stderr.strip()}")
     return result.stdout
@@ -227,12 +231,9 @@ def _empty_state() -> dict:
 
 def load_state() -> dict:
     """Read managed.json. Returns an empty state if missing or corrupt."""
-    if not MANAGED_FILE.exists():
-        return _empty_state()
-    try:
-        data = json.loads(MANAGED_FILE.read_text())
-    except (json.JSONDecodeError, OSError):
-        return _empty_state()
+    # Parsed once per change and returned as a fresh copy: callers edit the
+    # state they get and pass it to save_state.
+    data = cached_json(MANAGED_FILE, None)
     if not isinstance(data, dict):
         return _empty_state()
     state = _empty_state()
@@ -1234,18 +1235,30 @@ def send_key(session_id: str, key: str) -> dict:
 
 # --- output ---
 
+_geometry_cache: LruCache = LruCache(maxsize=64)  # session_id -> last (cols, rows)
+
+
 def geometry(session_id: str) -> tuple[int, int] | None:
-    """Current (cols, rows) of a managed session's window, or None."""
+    """Current (cols, rows) of a managed session's window, or None.
+
+    On a tmux timeout, the last size read for the session: the /pane poll
+    asks for it on every tick, and a slow tmux made that a 500.
+    """
     name = tmux_name(session_id)
     if not session_exists(name):
         return None
-    out = _tmux("display-message", "-p", "-t", name,
-                "#{window_width}x#{window_height}", check=False).strip()
+    try:
+        out = _tmux("display-message", "-p", "-t", name,
+                    "#{window_width}x#{window_height}", check=False, timeout=4).strip()
+    except TmuxTimeout:
+        return _geometry_cache.get(session_id)
     try:
         cols, rows = out.split("x")
-        return int(cols), int(rows)
+        size = int(cols), int(rows)
     except ValueError:
         return None
+    _geometry_cache[session_id] = size
+    return size
 
 
 def resize(session_id: str, cols: int, rows: int) -> dict:
@@ -1279,6 +1292,15 @@ def resize(session_id: str, cols: int, rows: int) -> dict:
 # so a long-lived process accumulated one per session it ever captured.
 _capture_cache: LruCache = LruCache(maxsize=64)
 _CAPTURE_TTL = 0.4  # seconds
+# session_id -> when its capture last timed out. While set, capture() answers
+# with the last good capture and capture_is_stale() says so. A capture-pane
+# that times out was a TmuxError straight to the caller: 144 /pane, 94
+# /sessions/{id} and 75 /live responses were HTTP 500 for that alone.
+_capture_stale: LruCache = LruCache(maxsize=64)
+# After a timeout, callers get the old capture without forking again for this
+# long, so a wedged tmux costs one 4 s wait rather than one per poll.
+_CAPTURE_TIMEOUT_BACKOFF = 2.0
+
 
 def capture(session_id: str, lines: int = CAPTURE_LINES) -> str:
     """Return the last N lines visible in the session's pane.
@@ -1286,6 +1308,8 @@ def capture(session_id: str, lines: int = CAPTURE_LINES) -> str:
     This is what the TUI is actually showing, which is how permission prompts
     are detected — unlike the JSONL heuristics, it involves no guessing.
     Cached for _CAPTURE_TTL seconds to avoid a subprocess fork on every poll cycle.
+    On a tmux timeout, returns the last good capture ("" if there is none yet)
+    and marks it stale: see capture_is_stale.
     """
     import time as _t
     now = _t.time()
@@ -1293,14 +1317,28 @@ def capture(session_id: str, lines: int = CAPTURE_LINES) -> str:
     if cached and (now - cached[0]) < _CAPTURE_TTL and cached[1] >= lines:
         # Return cached result if it was captured with at least as many lines
         return cached[2]
+    timed_out = _capture_stale.get(session_id)
+    if timed_out is not None and now - timed_out < _CAPTURE_TIMEOUT_BACKOFF:
+        return cached[2] if cached else ""
     name = tmux_name(session_id)
     if not session_exists(name):
         _capture_cache.pop(session_id, None)
+        _capture_stale.pop(session_id, None)
         return ""
-    result = _tmux("capture-pane", "-p", "-t", name, "-S", f"-{lines}", check=False,
-                   timeout=4)
+    try:
+        result = _tmux("capture-pane", "-p", "-t", name, "-S", f"-{lines}", check=False,
+                       timeout=4)
+    except TmuxTimeout:
+        _capture_stale[session_id] = _t.time()
+        return cached[2] if cached else ""
     _capture_cache[session_id] = (now, lines, result)
+    _capture_stale.pop(session_id, None)
     return result
+
+
+def capture_is_stale(session_id: str) -> bool:
+    """True while capture() is answering for this session from an old capture."""
+    return session_id in _capture_stale
 
 
 def capture_fresh(session_id: str, lines: int = CAPTURE_LINES) -> str:
@@ -1308,10 +1346,21 @@ def capture_fresh(session_id: str, lines: int = CAPTURE_LINES) -> str:
 
     Driving a TUI overlay (the /rewind picker) means acting on what is on
     screen *now*; a 0.4s-stale frame would have us count rows from the screen
-    before our own keystroke landed.
+    before our own keystroke landed. For the same reason a tmux timeout is
+    raised here rather than answered with the last good capture.
     """
+    import time as _t
     _capture_cache.pop(session_id, None)
-    return capture(session_id, lines)
+    name = tmux_name(session_id)
+    if not session_exists(name):
+        _capture_stale.pop(session_id, None)
+        return ""
+    now = _t.time()
+    result = _tmux("capture-pane", "-p", "-t", name, "-S", f"-{lines}", check=False,
+                   timeout=4)
+    _capture_cache[session_id] = (now, lines, result)
+    _capture_stale.pop(session_id, None)
+    return result
 
 
 def rename(old_session_id: str, new_session_id: str) -> dict:

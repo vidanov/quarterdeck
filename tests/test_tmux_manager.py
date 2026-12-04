@@ -409,6 +409,30 @@ class TestServerConfig:
         assert config.tmux_base_argv() == ["tmux", "-f", str(conf)]
         assert conf.read_text() == "set -g mouse off\n"
 
+    def test_config_is_read_once_per_process(self, tmp_path, monkeypatch):
+        # Every tmux call used to open, read and compare the file. Checked once,
+        # it is not touched again, even if it changes on disk.
+        conf = tmp_path / "tmux.conf"
+        monkeypatch.setattr(config, "TMUX_CONF", conf)
+        monkeypatch.setattr(config, "TMUX_CONF_MANAGED", True)
+        assert config.tmux_base_argv() == ["tmux", "-f", str(conf)]
+        assert conf.read_text() == config.TMUX_CONF_BODY
+        with patch.object(Path, "read_text", side_effect=AssertionError("read again")), \
+             patch.object(Path, "exists", side_effect=AssertionError("checked again")):
+            for _ in range(5):
+                argv = config.tmux_base_argv()
+                assert argv == ["tmux", "-f", str(conf)]
+        argv.append("mutated")
+        assert config.tmux_base_argv() == ["tmux", "-f", str(conf)]
+
+    def test_failed_write_is_retried(self, tmp_path, monkeypatch):
+        conf = tmp_path / "ro" / "tmux.conf"
+        monkeypatch.setattr(config, "TMUX_CONF", conf)
+        monkeypatch.setattr(config, "TMUX_CONF_MANAGED", True)
+        with patch.object(Path, "write_text", side_effect=OSError("read-only")):
+            assert config.tmux_base_argv() == ["tmux"]
+        assert config.tmux_base_argv() == ["tmux", "-f", str(conf)]
+
     def test_opting_out_passes_no_config(self, monkeypatch):
         monkeypatch.setattr(config, "TMUX_CONF", None)
         assert config.tmux_base_argv() == ["tmux"]
@@ -756,3 +780,103 @@ class TestSessionListTimeout:
         with patch.object(tm, "_tmux", side_effect=fake):
             assert tm.list_tmux_sessions() == ["kiro-a"]
         assert calls == [3, 10]
+
+
+class TestCaptureTimeout:
+    """A tmux timeout answers with the last good capture, flagged stale.
+
+    It was a TmuxError straight to the route: 144 /pane, 94 /sessions/{id}
+    and 75 /live responses were HTTP 500 from it in sixteen days.
+    """
+
+    @staticmethod
+    def _fresh(monkeypatch):
+        from backend.cache import LruCache
+        monkeypatch.setattr(tm, "_capture_cache", LruCache(maxsize=64))
+        monkeypatch.setattr(tm, "_capture_stale", LruCache(maxsize=64))
+        monkeypatch.setattr(tm, "_geometry_cache", LruCache(maxsize=64))
+        monkeypatch.setattr(tm, "list_tmux_sessions", lambda: ["kiro-s1"])
+
+    def test_timeout_serves_the_last_capture_and_backs_off(self, monkeypatch):
+        self._fresh(monkeypatch)
+        calls = []
+
+        def tmux(*args, **kwargs):
+            calls.append(args[0])
+            if len(calls) > 1:
+                raise tm.TmuxTimeout("tmux capture-pane timed out")
+            return "screen one"
+
+        monkeypatch.setattr(tm, "_tmux", tmux)
+        assert tm.capture("s1") == "screen one"
+        assert not tm.capture_is_stale("s1")
+        ts, lines, text = tm._capture_cache.get("s1")
+        tm._capture_cache["s1"] = (ts - 1, lines, text)  # past the 0.4 s TTL
+        assert tm.capture("s1") == "screen one"
+        assert tm.capture_is_stale("s1")
+        for _ in range(10):  # within the backoff: no new fork
+            assert tm.capture("s1", 200) == "screen one"
+        assert len(calls) == 2
+
+        monkeypatch.setattr(tm, "_tmux", lambda *a, **k: "screen two")
+        tm._capture_stale["s1"] = tm._capture_stale.get("s1") - tm._CAPTURE_TIMEOUT_BACKOFF - 1
+        assert tm.capture("s1") == "screen two"
+        assert not tm.capture_is_stale("s1")
+
+    def test_timeout_with_nothing_captured_yet_is_empty(self, monkeypatch):
+        self._fresh(monkeypatch)
+
+        def tmux(*args, **kwargs):
+            raise tm.TmuxTimeout("timed out")
+
+        monkeypatch.setattr(tm, "_tmux", tmux)
+        assert tm.capture("s1") == ""
+        assert tm.capture_is_stale("s1")
+
+    def test_capture_fresh_still_raises(self, monkeypatch):
+        # Driving the /rewind picker on an old frame would pick the wrong row.
+        self._fresh(monkeypatch)
+
+        def tmux(*args, **kwargs):
+            raise tm.TmuxTimeout("timed out")
+
+        monkeypatch.setattr(tm, "_tmux", tmux)
+        try:
+            tm.capture_fresh("s1")
+        except tm.TmuxTimeout:
+            pass
+        else:
+            raise AssertionError("capture_fresh must not answer from an old frame")
+
+    def test_other_tmux_errors_still_raise_as_tmux_error(self):
+        assert issubclass(tm.TmuxTimeout, tm.TmuxError)
+
+    def test_geometry_falls_back_to_the_last_size(self, monkeypatch):
+        self._fresh(monkeypatch)
+        monkeypatch.setattr(tm, "_tmux", lambda *a, **k: "120x36\n")
+        assert tm.geometry("s1") == (120, 36)
+
+        def tmux(*args, **kwargs):
+            raise tm.TmuxTimeout("timed out")
+
+        monkeypatch.setattr(tm, "_tmux", tmux)
+        assert tm.geometry("s1") == (120, 36)
+
+    def test_pane_route_flags_a_stale_capture(self, monkeypatch):
+        from backend import api
+        self._fresh(monkeypatch)
+        monkeypatch.setattr(api.tmux, "is_managed", lambda sid: True)
+        monkeypatch.setattr(tm, "_tmux", lambda *a, **k: "120x36" if a[0] == "display-message" else "screen")
+        fresh = api.get_pane("s1")
+        assert fresh["pane"] == "screen" and "stale" not in fresh
+
+        def tmux(*args, **kwargs):
+            raise tm.TmuxTimeout("timed out")
+
+        ts, lines, text = tm._capture_cache.get("s1")
+        tm._capture_cache["s1"] = (ts - 1, lines, text)
+        monkeypatch.setattr(tm, "_tmux", tmux)
+        stale = api.get_pane("s1")
+        assert stale["pane"] == "screen"
+        assert stale["stale"] is True
+        assert (stale["cols"], stale["rows"]) == (120, 36)
