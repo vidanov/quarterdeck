@@ -4423,15 +4423,9 @@ body.resizing .detail-resize::after { background: var(--accent); }
     flex-wrap: nowrap;
   }
   .header h1 { font-size: 15px; white-space: nowrap; }
-  .header-wordmark { display: none; }       /* logo only on mobile */
-  /* Hide the stat badges entirely on mobile — they cause the two-row wrap.
-     Status is visible on the cards themselves. */
-  .header-stats { display: none; }
   /* The buttons live outside the scroll strip now (see .header-actions), so
      they cannot be scrolled away and need no sticky offset to avoid the badges. */
   .header-actions { gap: 6px; margin-left: 6px; }
-  .header-actions .scan-btn { display: none; }   /* Snapshot hidden on mobile */
-  .header-actions .wall-toggle-btn { display: none; } /* Wall toggle hidden on mobile — board view only */
   .gear-btn { display: flex; }                   /* Settings always visible */
 
   /* View tabs: a scroll strip, so "Stats" is reachable instead of clipped. */
@@ -4440,7 +4434,6 @@ body.resizing .detail-resize::after { background: var(--accent); }
     scrollbar-width: none;
     margin-bottom: 10px;
   }
-  .view-tabs::-webkit-scrollbar { display: none; }
   .view-tab { padding: 7px 12px; font-size: 12px; white-space: nowrap; }
 
   /* One column, and cards roughly a third of their desktop height. */
@@ -4455,9 +4448,9 @@ body.resizing .detail-resize::after { background: var(--accent); }
   .card-status { font-size: 12px; }
   .card-time { font-size: 11px; }
   .card-warp-name { font-size: 14px; margin-bottom: 1px; }
-  /* Hide low-value density fields on mobile — keep status + name + title + last */
+  /* Phone parity audit 2026-12-05: the control type stays hidden on cards;
+     whether you can type into a session shows as the reply row itself. */
   .card-control { display: none; }
-  .card-context-pct { display: none; }
   .card-title { font-size: 13px; line-height: 1.35; }
   /* Two lines rather than three: the excerpt is here to tell cards apart, and
      the third line costs a card's worth of screen every four cards. */
@@ -4549,8 +4542,6 @@ body.resizing .detail-resize::after { background: var(--accent); }
 
   .detail-header { margin-bottom: 6px; }
   .detail-title { font-size: 15px; margin-bottom: 8px; }
-  /* The attach command is a desktop affordance — there is no terminal here. */
-  .detail-attach { display: none; }
   .detail-tabs { margin-bottom: 8px; }
   .detail-tab { padding: 9px 14px; font-size: 14px; min-height: 44px; }
   .detail-actions { gap: 6px; }
@@ -4765,9 +4756,8 @@ body.resizing .detail-resize::after { background: var(--accent); }
 
   /* Cards: bigger name, hide low-value fields, always-visible action buttons */
   .card-warp-name { font-size: 16px; font-weight: 700; }
-  .card-title { display: none; }          /* hide folder path — noise on mobile */
-  .card-why { display: none; }            /* hide stall reason text */
-  .card-subagents { display: none; }      /* hide sub-agent count */
+  /* The folder stays: it tells sessions with the same name apart. */
+  .card-subagents { display: none; }      /* sub-agent count: detail, not a decision */
   .card-stalled-note { font-size: 12px; }
   .card-last { font-size: 13px; -webkit-line-clamp: 2; }
   .card-hint { font-size: 13px; }
@@ -4787,17 +4777,13 @@ body.resizing .detail-resize::after { background: var(--accent); }
   .detail-switch::after,
   .detail-correct::after { content: none; }
 
-  /* "Hand off", "Take over", "Resume" — desktop-only, no terminal on phone */
-  .detail-switch { display: none; }
+  /* .detail-switch is shown: it carries Side chat, Take over and Resume,
+     none of which needs a terminal. Hand off lives in the overflow menu. */
   /* "⎘ attach" — desktop-only tmux command, useless on phone */
   .detail-attach-copy { display: none; }
   /* Expand/shrink — panel is always full-screen on mobile, toggle is meaningless */
   .detail-icon-expand { display: none; }
-  /* Focus mode — layout concept doesn't apply when panel owns full screen */
-  .detail-icon-focus { display: none; }
-  /* Filter strip: show All + Managed on mobile, hide Foreign and Crew */
-  .control-filter-btn[data-filter="foreign"],
-  .control-filter-btn[data-filter="crew"] { display: none; }
+  /* Every control filter shows; the strip below scrolls sideways. */
   .control-filter-btn { min-height: 36px; font-size: 13px; padding: 5px 12px; }
   /* Toolbar: constrain to viewport, filters scroll horizontally if needed */
   .active-toolbar {
@@ -4815,12 +4801,6 @@ body.resizing .detail-resize::after { background: var(--accent); }
   }
   .active-toolbar-filters::-webkit-scrollbar { display: none; }
   .toolbar-divider { flex-shrink: 0; }
-  /* "Thinking" and "Idle" header stat badges — keep only "waiting" (approval needed) */
-  .stat-running { display: none; }
-  .stat-idle { display: none; }
-  /* Section counts — hide per-band chips on mobile, show condensed total badge */
-  .section-count { display: none; }
-  .status-count { display: inline-block; }
   /* "⚑ Correction" → icon only */
   .detail-correct { min-width: 44px; min-height: 44px; font-size: 16px; padding: 6px 8px; }
   /* "◎ Side" → keep text, it's short and important */
@@ -4835,13 +4815,7 @@ body.resizing .detail-resize::after { background: var(--accent); }
     padding: 0 10px;
   }
 
-  /* detail-meta path bar: hide on mobile — wastes a full row */
-  .detail-meta { display: none; }
-  /* Agent line: redundant on mobile */
-  .detail-meta.detail-agent { display: none; }
-
-  /* Slash queue: hide on mobile — not used there */
-  .slash-queue { display: none; }
+  /* The slash queue shows: a queued command has to be visible to be cancelled. */
 
   /* ── Composer: textarea full-width row 1, buttons row 2 ─────────────── */
   .composer-row {

@@ -431,6 +431,7 @@ body { color: var(--text); font-size: 15px; -webkit-font-smoothing: antialiased;
   flex-direction: column;
   gap: 3px;
 }
+.chat-tools, .chat-tools-list { min-width: 0; max-width: 100%; }
 .chat-tool-line {
   display: flex;
   gap: 8px;
@@ -497,7 +498,9 @@ body { color: var(--text); font-size: 15px; -webkit-font-smoothing: antialiased;
 }
 .composer-row {
   display: grid;
-  grid-template-columns: auto 1fr auto auto;
+  /* minmax(0, 1fr): the model picker in that column must shrink rather
+     than push Send off the card at phone width. */
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-template-areas:
     "att att att att"
     "input input input input"
@@ -1516,7 +1519,8 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 
 /* ── Composer: model of the running session ───────────────────────────── */
 .composer-row { position: relative; }
-.composer-row .session-model { grid-column: 2; grid-row: 3; justify-self: start; position: static; }
+.composer-row .session-model { grid-column: 2; grid-row: 3; justify-self: start; position: static; min-width: 0; max-width: 100%; }
+.composer-row .session-model-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .session-model-btn {
   display: inline-flex; align-items: center; gap: 6px;
   max-width: 240px; height: 30px; padding: 0 10px;
@@ -1556,3 +1560,26 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 .detail-meta-strip-path:hover { color: var(--accent); }
 .detail-meta-strip-item { white-space: nowrap; font-family: var(--font-mono); }
 .detail-meta-strip .detail-delete-btn { font-size: 12px; }
+
+/* ── Phone: pinch zoom on, focus zoom off ─────────────────────────────────
+   index.html no longer sets maximum-scale, so the page can be pinch-zoomed.
+   iOS Safari then zooms on its own whenever a field under 16px takes focus.
+   Every text field is 16px on the phone; !important because the per-class
+   sizes elsewhere would otherwise win over a type selector. */
+@media (max-width: 768px) {
+  /* The title needs the room more than the word "Side" does. */
+  .detail-side-label { display: none; }
+  /* Tool lines wrap to two lines instead of running off a narrow screen. */
+  .chat-tool-summary {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}

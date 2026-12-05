@@ -131,10 +131,11 @@ const SideChat = forwardRef(function SideChat({ sessionId, notify, respond, runC
     <button
       className={`detail-switch detail-side-btn${open ? ' active' : ''}`}
       title={open ? 'Close side chat' : 'Open side chat — ask questions about this session without polluting its context'}
+      aria-label={open ? 'Close side chat' : 'Open side chat'}
       onClick={handleToggle}
       disabled={opening}
     >
-      {opening ? '…' : '◎ Side'}
+      {opening ? '…' : <><span aria-hidden="true">◎</span><span className="detail-side-label"> Side</span></>}
     </button>
   )
 
