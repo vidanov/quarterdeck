@@ -2943,8 +2943,8 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
             <code> kiro-&lt;id&gt;</code>, so they survive a backend restart.
           </p>
           <p className="cleanup-hint">
-            Sessions started by hand elsewhere show as <strong>foreign</strong> and are
-            read-only. Taking one over kills its process and restarts it under tmux,
+            Sessions started by hand elsewhere show as <strong>Started elsewhere</strong> and
+            are read-only. Taking one over kills its process and restarts it under tmux,
             continuing the same conversation.
           </p>
           <ShellSettings />

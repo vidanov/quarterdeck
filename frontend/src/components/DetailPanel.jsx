@@ -2035,7 +2035,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
       `Hand this session over to ${label}?`,
       'It will be asked to quit here, then reopened there with ' +
       '`cd <dir> && kiro-cli chat --resume-id <id>`. After that it runs outside ' +
-      'the app and shows as foreign.',
+      'the app and shows as Started elsewhere.',
       'Hand off',
     )
     if (!ok) return

@@ -56,7 +56,7 @@ import Markdown from './components/Markdown'
 import { PasteAttachments, PasteTileCompact } from './components/PasteAttachments'
 import { useProfiles } from './hooks/useProfiles'
 import { usePasteAttachments } from './hooks/usePasteAttachments'
-import { timeAgo, showPath, STATUS_CONFIG, loadHistoryFromPrefs } from './utils'
+import { timeAgo, showPath, STATUS_CONFIG, CONTROL_NAMES, isBlocked, matchesStatusFilter, loadHistoryFromPrefs } from './utils'
 
 const SB_MIN_W = 200
 const SB_MAX_W = 420
@@ -1783,9 +1783,7 @@ export default function App() {
     const effectiveControl = s.control === 'starting' ? 'managed' : s.control
     return (
       !killing.has(s.id) &&
-      (!statusFilter || (statusFilter === 'thinking'
-        ? (s.status === 'thinking' || s.status === 'running')
-        : s.status === statusFilter)) &&
+      matchesStatusFilter(s, statusFilter) &&
       // Group cards have no single control value — show in all views.
       (controlFilter === 'all' || effectiveControl === controlFilter || s._isGroupCard) &&
       (!folderFilter || s.cwd === folderFilter || s._isGroupCard)
@@ -2165,9 +2163,9 @@ export default function App() {
                   {/* Control filter */}
                   {[
                     ['all', 'All'],
-                    ['managed', 'Managed'],
-                    ['foreign', 'Foreign'],
-                    ['crew', 'Crew'],
+                    ['managed', CONTROL_NAMES.managed],
+                    ['foreign', CONTROL_NAMES.foreign],
+                    ['crew', CONTROL_NAMES.crew],
                   ].filter(([key]) => key !== 'crew' || showCrew).map(([key, label]) => {
                     const n = key === 'all' ? active.length : active.filter(s => s.control === key).length
                     const isActive = controlFilter === key
@@ -2183,13 +2181,14 @@ export default function App() {
                       </button>
                     )
                   })}
-                  {/* Status chips — only Waiting (approval needed); Thinking and Idle removed */}
+                  {/* One status chip: Blocked (approval waiting or failed), the
+                      same set the rows and the pill call Blocked. */}
                   <span className="toolbar-divider" />
-                  {active.filter(s => s.status === 'awaiting-approval').length > 0 && (
+                  {active.filter(isBlocked).length > 0 && (
                     <button
                       className={`status-chip ${statusFilter === 'awaiting-approval' ? 'active' : ''}`}
                       onClick={() => changeStatusFilter(statusFilter === 'awaiting-approval' ? null : 'awaiting-approval')}>
-                      ⏸ Waiting <span className="control-filter-count">{active.filter(s => s.status === 'awaiting-approval').length}</span>
+                      Blocked <span className="control-filter-count">{active.filter(isBlocked).length}</span>
                     </button>
                   )}
                   {showHidden && (
@@ -2341,7 +2340,7 @@ export default function App() {
                   {review.length > 0 && (
                     <>
                       <div className="section-head">
-                        <span className="section-title">Review</span>
+                        <span className="section-title">Done</span>
                         <span className="section-count">{review.length}</span>
                         <span className="review-sort">
                           {[['age', 'Recent'], ['cwd', 'Folder'], ['status', 'Status']].map(([key, label]) => (
@@ -2734,8 +2733,8 @@ export default function App() {
                   <img src="/app/icon-32.png" alt="" className="wall-logo" />
                   <span className="wall-brand">Quarterdeck</span>
                   {[
-                    { key: 'thinking', label: 'thinking', filter: s => s.status === 'thinking' || s.status === 'running' },
-                    { key: 'waiting', label: 'waiting', filter: s => s.status === 'awaiting-approval' },
+                    { key: 'thinking', label: 'working', filter: s => s.status === 'thinking' || s.status === 'running' },
+                    { key: 'waiting', label: 'blocked', filter: isBlocked },
                   ].map(({ key, label, filter }) => {
                     const count = shownActiveWithFav.filter(filter).length
                     return count > 0 ? (

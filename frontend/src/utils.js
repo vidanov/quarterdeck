@@ -12,6 +12,31 @@ export const STATUS_CONFIG = {
   error: { color: 'var(--red)', label: '✕ Blocked', canonical: 'Blocked', bg: 'var(--surface)' },
 }
 
+// One word per thing, wherever it is shown (ROADMAP 2a, chosen 2026-12-05).
+// A finished session is "Done" in the pill, the rows, the home list and the
+// sidebar; the control types read as where the session was started.
+export const CONTROL_NAMES = {
+  managed: 'Started here',
+  foreign: 'Started elsewhere',
+  crew: 'Crew',
+  starting: 'Starting',
+  archived: 'Ended',
+  acp: 'ACP',
+}
+
+// "Blocked": waiting on an approval, or failed. Rows, pill, filter chip and
+// wall counter all count the same set.
+export const isBlocked = (s) => s?.status === 'awaiting-approval' || s?.status === 'error'
+
+// The home status filter. 'awaiting-approval' is the stored key of the
+// Blocked chip (kept so saved preferences still apply), so it matches errors too.
+export function matchesStatusFilter(s, filter) {
+  if (!filter) return true
+  if (filter === 'thinking') return s.status === 'thinking' || s.status === 'running'
+  if (filter === 'awaiting-approval') return isBlocked(s)
+  return s.status === filter
+}
+
 // Paths arrive twice: `cwd` is the real path and the only thing safe to send
 // back to the API, `cwd_display` is the abbreviated form meant for reading.
 export const showPath = (o) => o?.cwd_display || o?.cwd || ''

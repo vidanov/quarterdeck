@@ -2,18 +2,18 @@ import React, { useState, useRef, useMemo, useEffect } from 'react'
 import * as api from '../api/sessions'
 import { useToast } from '../state/ToastContext'
 import { failText } from '../state/failure'
-import { timeAgo, showPath, STATUS_CONFIG, readHistory, writeHistory, historyKey, HISTORY_LIMIT, loadHistoryFromPrefs } from '../utils'
+import { timeAgo, showPath, STATUS_CONFIG, CONTROL_NAMES, readHistory, writeHistory, historyKey, HISTORY_LIMIT, loadHistoryFromPrefs } from '../utils'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import { PasteAttachments } from './PasteAttachments'
 
 const CARD_DOUBLE_CLICK_MS = 180
 const CONTROL_LABEL = {
-  starting: { text: '◆ starting…', title: 'Process launched; waiting for kiro-cli to report its session id' },
-  managed: { text: '◆ managed', title: 'Running under tmux — you can send input' },
-  foreign: { text: '◇ foreign', title: 'Started outside the app — read-only until taken over' },
-  archived: { text: '· archived', title: 'Not running' },
-  crew: { text: '⬡ crew', title: 'KiroCrew ACP session — read-only' },
-  acp: { text: '◉ ACP', title: 'V3 session — input routed via ACP' },
+  starting: { text: `${CONTROL_NAMES.starting}…`, title: 'Process launched; waiting for kiro-cli to report its session id' },
+  managed: { text: CONTROL_NAMES.managed, title: 'Running under tmux — you can send input' },
+  foreign: { text: CONTROL_NAMES.foreign, title: 'Started outside the app — read-only until taken over' },
+  archived: { text: CONTROL_NAMES.archived, title: 'Not running' },
+  crew: { text: CONTROL_NAMES.crew, title: 'KiroCrew ACP session — read-only' },
+  acp: { text: CONTROL_NAMES.acp, title: 'V3 session — input routed via ACP' },
 }
 
 function CardReply({ session, held, onRespondApproval, onRespondPrompt, onSendText }) {
