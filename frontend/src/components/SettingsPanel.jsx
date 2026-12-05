@@ -28,6 +28,28 @@ function copyText(text) {
   document.body.removeChild(el)
 }
 
+// Reads the stored settings once on mount and hands them to `apply`. Until a
+// read succeeds the section's controls stay hidden: controls filled with
+// defaults look like real values, and a save from them would write the
+// defaults over what is stored. A failed read shows LoadError with Retry.
+function useSettingsRead(apply) {
+  const [state, setState] = useState('loading') // loading | ok | failed
+  const applyRef = useRef(apply)
+  applyRef.current = apply
+  const retry = useCallback(() => {
+    settingsApi.getSettings()
+      .then(s => { applyRef.current(s || {}); setState('ok') })
+      .catch(() => setState(cur => (cur === 'ok' ? cur : 'failed')))
+  }, [])
+  useEffect(() => { retry() }, [retry])
+  return { loaded: state === 'ok', failed: state === 'failed', retry }
+}
+
+function ReadGate({ read, what, children }) {
+  if (read.failed) return <LoadError what={what} onRetry={read.retry} />
+  return read.loaded ? children : null
+}
+
 const PANE_MIN_COLS = 20
 const PANE_MIN_ROWS = 6
 const CELL_SAMPLE = 40
@@ -61,8 +83,11 @@ function RemoteSettings() {
     ? <span className="redacted" title="Hidden while addresses are hidden">{text}</span>
     : text
 
+  const [statusErr, setStatusErr] = useState(false)
   const loadStatus = () =>
-    settingsApi.getRemoteStatus().then(setStatus).catch(() => {})
+    settingsApi.getRemoteStatus()
+      .then(d => { setStatus(d); setStatusErr(false) })
+      .catch(() => setStatusErr(true))
 
   useEffect(() => { loadStatus() }, [])
 
@@ -71,9 +96,9 @@ function RemoteSettings() {
     try {
       const d = await settingsApi.remoteAction(action)
       if (d.error) { notify(d.error, 'error'); return }
-      notify(action === 'start' ? `Remote started — ${d.url}` :
+      notify(action === 'start' ? `Remote started: ${d.url}` :
              action === 'stop' ? 'Remote stopped' :
-             action === 'rotate' ? 'Token rotated — existing sessions are logged out' : 'Done', 'info')
+             action === 'rotate' ? 'Token rotated. Existing sessions are logged out' : 'Done', 'info')
       loadStatus()
       setTokenInfo(null)
       setShowQR(false)
@@ -95,7 +120,7 @@ function RemoteSettings() {
     setBusy('launchagent')
     const d = await settingsApi.installLaunchAgent()
     if (d.error) notify(d.error, 'error')
-    else notify('LaunchAgent installed — remote will start on next login', 'info')
+    else notify('LaunchAgent installed. Remote will start on next login', 'info')
     setBusy('')
     loadStatus()
   }
@@ -121,9 +146,10 @@ function RemoteSettings() {
       <h3 className="settings-title">Remote access</h3>
       <p className="cleanup-hint">
         Serve Quarterdeck on your Tailscale address so you can drive sessions from a phone.
-        Bind is Tailscale-only — never 0.0.0.0.
+        It binds to the Tailscale address only, never to 0.0.0.0.
       </p>
 
+      {!status && statusErr && <LoadError what="the remote access status" onRetry={loadStatus} />}
       {status && (
         <>
           <div className="settings-row">
@@ -138,7 +164,7 @@ function RemoteSettings() {
             <span className="settings-label">Listener</span>
             <span className="settings-value">
               {status.running
-                ? <><span style={{color:'#4ade80'}}>● running</span>{status.url && <span className="settings-detail"> — <a href={status.url} target="_blank" rel="noreferrer">{mask(hideAddresses, status.url)}</a></span>}</>
+                ? <><span style={{color:'#4ade80'}}>● running</span>{status.url && <span className="settings-detail"> · <a href={status.url} target="_blank" rel="noreferrer">{mask(hideAddresses, status.url)}</a></span>}</>
                 : <span style={{color:'var(--muted)'}}>stopped</span>}
             </span>
           </div>
@@ -161,7 +187,7 @@ function RemoteSettings() {
               <span className="settings-label">Reachability</span>
               <span className="settings-value settings-detail">
                 {status.on_battery
-                  ? <span style={{color:'#ca8a04'}}>⚠ On battery ({status.battery_percent}%) — lid-close will disconnect</span>
+                  ? <span style={{color:'#ca8a04'}}>⚠ On battery ({status.battery_percent}%). Closing the lid will disconnect</span>
                   : <span style={{color:'#4ade80'}}>● On power{status.battery_percent != null ? ` (${status.battery_percent}%)` : ''}</span>}
                 {status.last_remote_at && (
                   <span> · last remote request {Math.round((Date.now()/1000 - status.last_remote_at) / 60)}m ago</span>
@@ -189,7 +215,7 @@ function RemoteSettings() {
             <button className={`launcher-cancel ${hideAddresses ? 'active' : ''}`}
                     onClick={() => setHideAddresses(v => !v)}
                     title={hideAddresses
-                      ? 'Addresses are hidden — click to show them'
+                      ? 'Addresses are hidden. Click to show them'
                       : 'Blur the tailnet address and URL, for recording or screen sharing'}>
               {hideAddresses ? '🙈 Addresses hidden' : '👁 Hide addresses'}
             </button>
@@ -228,7 +254,7 @@ function RemoteSettings() {
                         onClick={() => setRevealToken(v => !v)}
                         title={revealToken
                           ? 'Hide the token again'
-                          : 'Show the whole token — do not do this while recording'}>
+                          : 'Show the whole token. Do not do this while recording'}>
                   {/* Not plain "Hide" — the button that closes the whole panel
                       is already called that, three rows down. */}
                   {revealToken ? 'Hide token' : 'Reveal'}
@@ -378,7 +404,7 @@ function ShellSettings() {
     <>
       <h3 className="settings-title">Shell</h3>
       <p className="cleanup-hint">
-        A plain login shell, for the commands that ask questions —{' '}
+        A plain login shell for the commands that ask questions,{' '}
         <code>kiro-cli login</code> above all. Sessions are spawned as one
         command each, so there was nowhere else to run one.
       </p>
@@ -390,7 +416,7 @@ function ShellSettings() {
         <span className="settings-label">Status</span>
         <span className="settings-value">
           {st === null ? '…' : alive ? '🟢 running' : st?.exists ? '⚠️ exited' : '⚪ not running'}
-          {alive && st?.cwd && <span className="settings-detail"> — {st.cwd}</span>}
+          {alive && st?.cwd && <span className="settings-detail"> · {st.cwd}</span>}
         </span>
       </div>
       {!alive && (
@@ -462,19 +488,19 @@ function ConciergeSettings({ options }) {
   const [model, setModel] = useState('auto')
   const [saved, setSaved] = useState('auto')
 
+  const [statusErr, setStatusErr] = useState(false)
   const loadStatus = () =>
     settingsApi.getAssistStatus().then(d => {
       setStatus(d)
+      setStatusErr(false)
       if (d.model) { setModel(d.model); setSaved(d.model) }
-    }).catch(() => {})
+    }).catch(() => setStatusErr(true))
 
-  useEffect(() => {
-    loadStatus()
-    settingsApi.getSettings().then(s => {
-      setDisabled(!!s['concierge_disabled'])
-      setAutoSummaryDisabled(!!s['auto_summary_disabled'])
-    }).catch(() => {})
-  }, [])
+  useEffect(() => { loadStatus() }, [])
+  const read = useSettingsRead(s => {
+    setDisabled(!!s['concierge_disabled'])
+    setAutoSummaryDisabled(!!s['auto_summary_disabled'])
+  })
 
   const restart = () => {
     setBusy(true)
@@ -519,13 +545,14 @@ function ConciergeSettings({ options }) {
         The smart command bar starts a persistent kiro-cli session on first use.
         It uses real tokens when you ask it something.
       </p>
+      <ReadGate read={read} what="the Concierge settings">
       <div className="settings-row">
         <span className="settings-label">Enabled</span>
         <span className="settings-value">
           <label className="settings-check">
             <input type="checkbox" checked={!disabled}
                    onChange={e => toggleDisabled(!e.target.checked)} />
-            {disabled ? 'off — ⌘K will not start a session' : 'on'}
+            {disabled ? 'off: ⌘K will not start a session' : 'on'}
           </label>
         </span>
       </div>
@@ -534,8 +561,8 @@ function ConciergeSettings({ options }) {
           <div className="settings-row">
             <span className="settings-label">Status</span>
             <span className="settings-value">
-              {status === null ? '…' : enabled ? '🟢 running' : '⚪ stopped'}
-              {status?.session_id && <span className="settings-detail"> — {status.session_id.slice(0, 8)}</span>}
+              {status === null ? (statusErr ? 'could not load' : '…') : enabled ? '🟢 running' : '⚪ stopped'}
+              {status?.session_id && <span className="settings-detail"> · {status.session_id.slice(0, 8)}</span>}
             </span>
           </div>
           <div className="settings-row">
@@ -577,10 +604,11 @@ function ConciergeSettings({ options }) {
                        notify(failText('Saving', err), 'error')
                      })
                    }} />
-            {autoSummaryDisabled ? 'off' : 'on — one-line context generated on stop events'}
+            {autoSummaryDisabled ? 'off' : 'on: one-line context generated on stop events'}
           </label>
         </span>
       </div>
+      </ReadGate>
       <p className="cleanup-hint">
         When a session finishes a turn, Quarterdeck generates a one-line summary using kiro-cli.
         Shown on cards and in the detail panel. Uses tokens.
@@ -667,12 +695,10 @@ function StartingFolderSettings() {
   const [mode, setMode] = useState('auto')
   const [fixed, setFixed] = useState('')
 
-  useEffect(() => {
-    settingsApi.getSettings().then(s => {
-      setMode(s['dispatch-cwd-mode'] || 'auto')
-      setFixed(s['dispatch-cwd-fixed'] || '')
-    }).catch(() => {})
-  }, [])
+  const read = useSettingsRead(s => {
+    setMode(s['dispatch-cwd-mode'] || 'auto')
+    setFixed(s['dispatch-cwd-fixed'] || '')
+  })
 
   const saveMode = (m) => {
     setMode(m)
@@ -696,6 +722,7 @@ function StartingFolderSettings() {
       <p className="cleanup-hint">
         Which folder a new session opens in when you don't pick one manually.
       </p>
+      <ReadGate read={read} what="the starting folder">
       <div className="settings-row">
         <span className="settings-label">Default folder</span>
         <select
@@ -703,9 +730,9 @@ function StartingFolderSettings() {
           value={mode}
           onChange={e => saveMode(e.target.value)}
         >
-          <option value="auto">Auto — frontmost Finder window</option>
-          <option value="last">Last — folder used in the previous session</option>
-          <option value="fixed">Fixed — always use a specific folder</option>
+          <option value="auto">Auto: frontmost Finder window</option>
+          <option value="last">Last: folder used in the previous session</option>
+          <option value="fixed">Fixed: always use a specific folder</option>
         </select>
       </div>
       {mode === 'fixed' && (
@@ -721,6 +748,7 @@ function StartingFolderSettings() {
           <button className="settings-pick-btn" onClick={pick} title="Pick folder">…</button>
         </div>
       )}
+      </ReadGate>
     </>
   )
 }
@@ -730,11 +758,10 @@ function ScreenshotsSettings() {
   const [status, setStatus] = useState(null)
   const [folder, setFolder] = useState('')
 
+  // A failed read left the field empty, and leaving the field saved that
+  // empty value, which stopped the watcher.
+  const read = useSettingsRead(s => setFolder(s['screenshots_folder'] || ''))
   useEffect(() => {
-    settingsApi.getSettings().then(s => {
-      setFolder(s['screenshots_folder'] || '')
-    }).catch(() => {})
-    // Also load watcher status
     fetch('/api/screenshots/status').then(r => r.json())
       .then(setStatus).catch(() => {})
   }, [])
@@ -767,6 +794,7 @@ function ScreenshotsSettings() {
         Watch a folder for new images. When a screenshot appears, the composer
         offers it as a file path to insert into the next message.
       </p>
+      <ReadGate read={read} what="the screenshots folder">
       <div className="settings-row">
         <span className="settings-label">Folder</span>
         <span className="settings-value" style={{display:'flex', gap: 6, alignItems:'center'}}>
@@ -798,6 +826,7 @@ function ScreenshotsSettings() {
           </button>
         </div>
       )}
+      </ReadGate>
     </>
   )
 }
@@ -871,7 +900,7 @@ function UpdateSettings() {
             </div>
           )}
           {info.no_remote && (
-            <p className="cleanup-hint" style={{color: 'var(--text-dim)'}}>No git remote configured — cannot check for updates.</p>
+            <p className="cleanup-hint" style={{color: 'var(--text-dim)'}}>No git remote configured, so updates cannot be checked.</p>
           )}
           {info.error && (
             <p className="cleanup-hint" style={{color: 'var(--muted)'}}>⚠ {info.error}</p>
@@ -883,7 +912,7 @@ function UpdateSettings() {
             <>
               <p className="cleanup-hint">Update available.</p>
               {!info.clean && (
-                <p className="cleanup-hint" style={{color: 'var(--muted)'}}>⚠ Working tree has uncommitted changes — commit or stash before updating.</p>
+                <p className="cleanup-hint" style={{color: 'var(--muted)'}}>⚠ Working tree has uncommitted changes. Commit or stash them before updating.</p>
               )}
               {info.clean && (
                 <button className="settings-btn settings-btn-primary"
@@ -918,13 +947,11 @@ function PollSettings() {
     poll_busy: '', poll_idle: '', poll_sessions: ''
   })
 
-  useEffect(() => {
-    settingsApi.getSettings().then(s => setIntervals({
-      poll_busy: s['poll-busy-ms'] || '',
-      poll_idle: s['poll-idle-ms'] || '',
-      poll_sessions: s['poll-sessions-ms'] || '',
-    })).catch(() => {})
-  }, [])
+  const read = useSettingsRead(s => setIntervals({
+    poll_busy: s['poll-busy-ms'] || '',
+    poll_idle: s['poll-idle-ms'] || '',
+    poll_sessions: s['poll-sessions-ms'] || '',
+  }))
 
   const save = (key, value) => {
     setIntervals(prev => ({ ...prev, [key]: value }))
@@ -946,6 +973,7 @@ function PollSettings() {
         How often the frontend checks for changes. Lower values feel snappier but
         cost more CPU and battery. Leave blank for defaults.
       </p>
+      <ReadGate read={read} what="the poll intervals">
       <div className="settings-row">
         <span className="settings-label">Busy pane (ms)</span>
         <input type="number" min="100" max="5000" step="100"
@@ -967,6 +995,7 @@ function PollSettings() {
                value={intervals.poll_sessions}
                onChange={e => save('poll_sessions', e.target.value)} />
       </div>
+      </ReadGate>
     </>
   )
 }
@@ -975,11 +1004,7 @@ function RetentionSettings() {
   const notify = useToast()
   const [days, setDays] = useState('')
 
-  useEffect(() => {
-    settingsApi.getSettings().then(s => {
-      setDays(s['retention-days'] || '')
-    }).catch(() => {})
-  }, [])
+  const read = useSettingsRead(s => setDays(s['retention-days'] || ''))
 
   const save = (value) => {
     setDays(value)
@@ -995,6 +1020,7 @@ function RetentionSettings() {
         Sessions older than this many days are offered for cleanup. The audit trail
         also drops records beyond this age. Leave blank to keep everything.
       </p>
+      <ReadGate read={read} what="the retention setting">
       <div className="settings-row">
         <span className="settings-label">Days</span>
         <input type="number" min="1" max="365" step="1"
@@ -1002,6 +1028,7 @@ function RetentionSettings() {
                value={days}
                onChange={e => save(e.target.value)} />
       </div>
+      </ReadGate>
     </>
   )
 }
@@ -1095,8 +1122,8 @@ function DiskCleanup() {
       {disk && (
         <div style={{ marginTop: 12 }}>
           <p className="cleanup-hint" style={{ marginBottom: 6 }}>
-            <strong>Disk:</strong> {disk.used_gb} GB used / {disk.total_gb} GB total
-            — <span style={{ color: disk.free_gb < 20 ? '#ef4444' : 'var(--text-dim)' }}>
+            <strong>Disk:</strong> {disk.used_gb} GB used / {disk.total_gb} GB total,{' '}
+            <span style={{ color: disk.free_gb < 20 ? '#ef4444' : 'var(--text-dim)' }}>
               {disk.free_gb} GB free
             </span>
           </p>
@@ -1136,7 +1163,7 @@ function DiskCleanup() {
       {kasVersions.length > 0 && (
         <div style={{ marginTop: 16 }}>
           <p className="cleanup-hint">
-            <strong>kiro-crew bundles (kas)</strong> — {kasVersions.length} version{kasVersions.length === 1 ? '' : 's'} installed,
+            <strong>kiro-crew bundles (kas)</strong>: {kasVersions.length} version{kasVersions.length === 1 ? '' : 's'} installed,
             current: <code style={{ fontSize: 'var(--fs-meta)' }}>{kasVersions[kasVersions.length - 1]?.version}</code>
           </p>
           {oldKas.length > 0 && (
@@ -1158,7 +1185,7 @@ function DiskCleanup() {
             </>
           )}
           {oldKas.length === 0 && (
-            <p className="cleanup-hint" style={{ color: 'var(--text-dim)' }}>Only one version installed — nothing to remove.</p>
+            <p className="cleanup-hint" style={{ color: 'var(--text-dim)' }}>Only one version installed, so there is nothing to remove.</p>
           )}
         </div>
       )}
@@ -1167,7 +1194,7 @@ function DiskCleanup() {
       {snapshots !== null && (
         <div style={{ marginTop: 16 }}>
           <p className="cleanup-hint">
-            <strong>Time Machine local snapshots</strong> — {snapshots.length === 0
+            <strong>Time Machine local snapshots</strong>: {snapshots.length === 0
               ? 'none found'
               : `${snapshots.length} snapshot${snapshots.length === 1 ? '' : 's'} on this disk`}
           </p>
@@ -1244,7 +1271,7 @@ function DangerZone() {
     <>
       <h3 className="settings-title settings-danger-title">Danger zone</h3>
       <p className="cleanup-hint">
-        Find zombie sessions (0–1 turns, under 5 minutes) and stale sessions
+        Find zombie sessions (0 or 1 turns, under 5 minutes) and stale sessions
         (idle more than 24 hours with a dead process). Review before deleting.
       </p>
       <div className="settings-actions">
@@ -1257,20 +1284,20 @@ function DangerZone() {
           {total === 0 && <p className="cleanup-hint">Nothing to clean up.</p>}
           {preview.paste_bytes > 0 && (
             <p className="cleanup-hint" style={{marginTop: 8}}>
-              <strong>Paste files</strong> — {preview.paste_size_display} stored in ~/.osa-kiro/pastes
+              <strong>Paste files</strong>: {preview.paste_size_display} stored in ~/.osa-kiro/pastes
               (files older than 30 days are swept automatically on cleanup).
             </p>
           )}
           {(preview.zombies || []).length > 0 && (
             <>
               <p className="cleanup-hint" style={{marginTop: 8}}>
-                <strong>Zombies</strong> ({preview.zombies.length}) — empty or near-empty sessions:
+                <strong>Zombies</strong> ({preview.zombies.length}): empty or near-empty sessions:
               </p>
               <ul className="cleanup-list">
                 {preview.zombies.map(s => (
                   <li key={s.id}>
                     <span className="cleanup-title">{s.title}</span>
-                    <span className="settings-detail"> — {s.turns} turn{s.turns !== 1 ? 's' : ''}, {s.duration_min} min</span>
+                    <span className="settings-detail"> · {s.turns} turn{s.turns !== 1 ? 's' : ''}, {s.duration_min} min</span>
                   </li>
                 ))}
               </ul>
@@ -1283,13 +1310,13 @@ function DangerZone() {
           {(preview.stale || []).length > 0 && (
             <>
               <p className="cleanup-hint" style={{marginTop: 8}}>
-                <strong>Stale</strong> ({preview.stale.length}) — idle {'>'}24h with dead process:
+                <strong>Stale</strong> ({preview.stale.length}): idle {'>'}24h with dead process:
               </p>
               <ul className="cleanup-list">
                 {preview.stale.map(s => (
                   <li key={s.id}>
                     <span className="cleanup-title">{s.title}</span>
-                    <span className="settings-detail"> — idle {s.hours_idle}h</span>
+                    <span className="settings-detail"> · idle {s.hours_idle}h</span>
                   </li>
                 ))}
               </ul>
@@ -1379,7 +1406,7 @@ function DeviceSettings() {
       {newToken && (
         <div className="device-token-reveal">
           <p className="cleanup-hint" style={{color: '#4ade80'}}>
-            Token created. Copy it now — it will not be shown again:
+            Token created. Copy it now. It will not be shown again:
           </p>
           <code className="device-token-value">{newToken}</code>
           <button className="dispatch-btn" style={{marginTop: 6, width: 'auto', padding: '4px 12px'}}
@@ -1467,7 +1494,7 @@ function AuditSettings() {
           </label>
           {stats && stats.enabled !== stats.configured && (
             <span className="settings-warn"> · the setting and the hook’s flag
-              file disagree — restarting the backend reconciles them</span>
+              file disagree. Restarting the backend reconciles them</span>
           )}
         </span>
       </div>
@@ -1475,7 +1502,7 @@ function AuditSettings() {
         <span className="settings-label">Kept</span>
         <span className="settings-value settings-detail">
           {stats ? `${stats.days} day${stats.days === 1 ? '' : 's'}, ${size}` : '…'}
-          {stats?.retention_days ? ` — days older than ${stats.retention_days} are deleted` : ''}
+          {stats?.retention_days ? `. Days older than ${stats.retention_days} are deleted` : ''}
         </span>
       </div>
       <p className="cleanup-hint">
@@ -1519,9 +1546,7 @@ function ProfileSettings() {
   const [busy, setBusy] = useState(false)
   const [internalProfile, setInternalProfile] = useState('')
 
-  useEffect(() => {
-    settingsApi.getSettings().then(s => setInternalProfile(s['internal-profile'] || '')).catch(() => {})
-  }, [])
+  const read = useSettingsRead(s => setInternalProfile(s['internal-profile'] || ''))
 
   const handleInternalProfile = (value) => {
     setInternalProfile(value)
@@ -1585,7 +1610,7 @@ function ProfileSettings() {
           <span className="settings-value">
             {current.email || 'No email on file'}
             {current.active_profile && (
-              <span className="settings-detail"> — profile "{current.active_profile}"</span>
+              <span className="settings-detail"> · profile "{current.active_profile}"</span>
             )}
           </span>
         </div>
@@ -1619,7 +1644,10 @@ function ProfileSettings() {
         </div>
       )}
 
-      {profiles.length > 0 && (
+      {profiles.length > 0 && read.failed && (
+        <LoadError what="the background-task profile" onRetry={read.retry} />
+      )}
+      {profiles.length > 0 && read.loaded && (
         <div className="settings-row">
           <span className="settings-label">Background tasks</span>
           <select className="launcher-input" value={internalProfile} disabled={busy}
@@ -1916,14 +1944,12 @@ function ScriptsSettings() {
   const [confirm, setConfirm] = React.useState(false)
   const [adding, setAdding] = React.useState(false)
 
-  React.useEffect(() => {
-    settingsApi.getSettings().then(s => {
-      const pinned = s['pinned-folders'] || []
-      const cwds = pinned.map(f => ({ label: f.folder || f.cwd, cwd: f.cwd }))
-      setFolders(cwds)
-      if (cwds.length > 0 && !cwd) setCwd(cwds[0].cwd)
-    }).catch(() => {})
-  }, [])
+  const read = useSettingsRead(s => {
+    const pinned = s['pinned-folders'] || []
+    const cwds = pinned.map(f => ({ label: f.folder || f.cwd, cwd: f.cwd }))
+    setFolders(cwds)
+    if (cwds.length > 0) setCwd(cur => cur || cwds[0].cwd)
+  })
 
   const load = (targetCwd) => {
     const target = targetCwd || cwd
@@ -2000,10 +2026,11 @@ function ScriptsSettings() {
     <div className="scripts-settings">
       <h3 className="settings-title">Folder scripts</h3>
       <p className="cleanup-hint">
-        Named shell commands bound to a project. Run them one-click from the toolbar
-        — no LLM session needed.
+        Named shell commands bound to a project. Run them with one click from the toolbar,
+        without an LLM session.
       </p>
 
+      <ReadGate read={read} what="the pinned folders">
       {folders.length === 0 ? (
         <p className="cleanup-hint" style={{ color: '#94a3b8' }}>
           Pin a project folder in Settings → General to add scripts for it.
@@ -2129,6 +2156,7 @@ function ScriptsSettings() {
           </div>
         </>
       )}
+      </ReadGate>
     </div>
   )
 }
@@ -2146,14 +2174,12 @@ function SecretsSettings() {
   const [showValue, setShowValue] = React.useState(false)
 
   // Load pinned folders from settings as cwd source
-  React.useEffect(() => {
-    settingsApi.getSettings().then(s => {
-      const pinned = (s['pinned-folders'] || [])
-      const cwds = pinned.map(f => ({ label: f.folder || f.cwd, cwd: f.cwd }))
-      setFolders(cwds)
-      if (cwds.length > 0 && !cwd) setCwd(cwds[0].cwd)
-    }).catch(() => {})
-  }, [])
+  const read = useSettingsRead(s => {
+    const pinned = (s['pinned-folders'] || [])
+    const cwds = pinned.map(f => ({ label: f.folder || f.cwd, cwd: f.cwd }))
+    setFolders(cwds)
+    if (cwds.length > 0) setCwd(cur => cur || cwds[0].cwd)
+  })
 
   const load = (targetCwd) => {
     const target = targetCwd || cwd
@@ -2207,6 +2233,7 @@ function SecretsSettings() {
         Names are injected as environment variables when a session starts in that folder.
       </p>
 
+      <ReadGate read={read} what="the pinned folders">
       {folders.length === 0 ? (
         <p className="cleanup-hint" style={{ color: '#94a3b8' }}>
           Pin a project folder in Settings → General to add secrets for it.
@@ -2293,6 +2320,7 @@ function SecretsSettings() {
           </div>
         </>
       )}
+      </ReadGate>
     </div>
   )
 }
@@ -2356,7 +2384,7 @@ function DenyPatternsSettings() {
     denyApi.installPack(packId)
       .then(d => {
         if (d.error) { notify(d.error, 'error'); return }
-        notify(`Pack installed — ${d.added} added, ${d.skipped} already present`, 'success')
+        notify(`Pack installed: ${d.added} added, ${d.skipped} already present`, 'success')
         load()
       })
       .catch(() => notify('Could not install pack', 'error'))
@@ -2368,7 +2396,7 @@ function DenyPatternsSettings() {
     denyApi.removePack(packId)
       .then(d => {
         if (d.error) { notify(d.error, 'error'); return }
-        notify(`Pack removed — ${d.removed} pattern${d.removed !== 1 ? 's' : ''} deleted`, 'success')
+        notify(`Pack removed: ${d.removed} pattern${d.removed !== 1 ? 's' : ''} deleted`, 'success')
         load()
       })
       .catch(() => notify('Could not remove pack', 'error'))
@@ -2418,8 +2446,8 @@ function DenyPatternsSettings() {
       <h3 className="settings-title" style={{ marginTop: 16 }}>Active patterns</h3>
       <p className="cleanup-hint">
         Regex patterns matched against <code>execute_bash</code> (or other tool) input
-        during <code>preToolUse</code>. Matching calls are blocked automatically — no approval
-        prompt, no agent continuation. Case-insensitive. Toggle to disable without deleting.
+        during <code>preToolUse</code>. Matching calls are blocked automatically, with no approval
+        prompt and no agent continuation. Case-insensitive. Toggle to disable without deleting.
       </p>
       {loadErr && <LoadError what="deny patterns" onRetry={load} />}
       {patterns.length > 0 ? (
@@ -2448,7 +2476,7 @@ function DenyPatternsSettings() {
           })}
         </ul>
       ) : (
-        <p className="cleanup-hint">No patterns yet — only the defaults will fire when secrets are stored.</p>
+        <p className="cleanup-hint">No patterns yet. Only the defaults will fire when secrets are stored.</p>
       )}
 
       <h3 className="settings-title" style={{ marginTop: 16 }}>Add pattern</h3>
@@ -2610,19 +2638,22 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
     setViewDefaults(prev => prev[device] === sessionViewMode ? prev : { ...prev, [device]: sessionViewMode })
   }, [sessionViewMode])
 
+  const [hooksErr, setHooksErr] = useState(false)
   const loadHooks = () =>
-    settingsApi.getHooksStatus().then(setHooks).catch(() => {})
+    settingsApi.getHooksStatus()
+      .then(d => { setHooks(d); setHooksErr(false) })
+      .catch(() => setHooksErr(true))
 
   useEffect(() => {
     loadHooks()
-    settingsApi.getSettings().then(s => setDefaults({
-      model: s['dispatch-model'] || '',
-      effort: s['dispatch-effort'] || '',
-      engine: s['dispatch-engine'] || '',
-      agent: localStorage.getItem('launch-agent') || '',
-      handoffTerminal: s['handoff-terminal'] || 'terminal',
-    })).catch(() => {})
   }, [])
+  const defaultsRead = useSettingsRead(s => setDefaults({
+    model: s['dispatch-model'] || '',
+    effort: s['dispatch-effort'] || '',
+    engine: s['dispatch-engine'] || '',
+    agent: localStorage.getItem('launch-agent') || '',
+    handoffTerminal: s['handoff-terminal'] || 'terminal',
+  }))
 
   const saveDefault = (key, value) => {
     setDefaults(prev => ({ ...prev, [key]: value }))
@@ -2648,7 +2679,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
     if (action === 'uninstall') {
       const ok = await askConfirm(
         'Remove Quarterdeck’s hooks?',
-        'All three are taken out of every agent config they were added to. Nothing else in those files is touched. Session ids go back to being inferred from the process tree, end-of-turn to being guessed from file timestamps, and approval gating stops working entirely — a gated session will run its tools without asking.',
+        'All three are taken out of every agent config they were added to. Nothing else in those files is touched. Session ids go back to being inferred from the process tree, end-of-turn to being guessed from file timestamps, and approval gating stops working entirely: a gated session will run its tools without asking.',
         'Remove')
       if (!ok) return
     }
@@ -2721,6 +2752,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
             What a new session starts with when you do not choose otherwise. The agent
             is remembered on this device; the rest are shared by every client.
           </p>
+          <ReadGate read={defaultsRead} what="the new session defaults">
           <div className="settings-row">
             <span className="settings-label">Agent</span>
             <select className="launcher-select" value={defaults.agent}
@@ -2762,6 +2794,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
               {(options.terminals || []).map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
             </select>
           </div>
+          </ReadGate>
           <p className="cleanup-hint">
             Which terminal the <strong>Hand off</strong> button in a session opens. One
             button, no picker: handing off is a decision you make once, not per session.
@@ -2788,7 +2821,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
             }
             return (<>
           <div className="settings-row">
-            <span className="settings-label">Default view — desktop</span>
+            <span className="settings-label">Default view on desktop</span>
             <select className="launcher-select"
                     value={desktopVal}
                     onChange={e => handleChange('desktop', e.target.value)}>
@@ -2797,7 +2830,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
             </select>
           </div>
           <div className="settings-row">
-            <span className="settings-label">Default view — mobile</span>
+            <span className="settings-label">Default view on mobile</span>
             <select className="launcher-select"
                     value={mobileVal}
                     onChange={e => handleChange('mobile', e.target.value)}>
@@ -2855,9 +2888,10 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
           <p className="cleanup-hint">
             <strong>Approval gating needs these installed.</strong> The 🔒 Gate
             switch on a session holds every tool call until you allow it, from here
-            or from your phone — and it can only do that through the{' '}
+            or from your phone. It can only do that through the{' '}
             <code>preToolUse</code> hook below.
           </p>
+          {!hooks && hooksErr && <LoadError what="the hook status" onRetry={loadHooks} />}
           {hooks && (
             <>
               <div className="settings-row">
@@ -2865,10 +2899,10 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
                 <span className="settings-value">
                   {hooks.installed.length} of {hooks.eligible.length} agents
                   {hooks.installed.length > 0 && (
-                    <span className="settings-detail"> — {hooks.installed.join(', ')}</span>
+                    <span className="settings-detail">: {hooks.installed.join(', ')}</span>
                   )}
                   {hooks.installed.length === 0 && hooks.eligible.length > 0 && (
-                    <span className="settings-detail"> — nothing is hooked, so gating
+                    <span className="settings-detail">. Nothing is hooked, so gating
                       is unavailable and session ids are inferred</span>
                   )}
                 </span>
@@ -2877,7 +2911,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
                 <div className="settings-row" key={h.event}>
                   <span className="settings-label"><code>{h.event}</code></span>
                   <span className="settings-value settings-detail">
-                    {h.installed.length} of {hooks.eligible.length} — {h.purpose}
+                    {h.installed.length} of {hooks.eligible.length}: {h.purpose}
                     {(h.stale || []).length > 0 && (
                       <span className="settings-warn"> · {h.stale.length} out of date</span>
                     )}
@@ -2888,7 +2922,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
                 <div className="settings-row">
                   <span className="settings-label settings-warn">Out of date</span>
                   <span className="settings-value settings-detail">
-                    {hooks.stale.join(', ')} — installed, but running an older version.
+                    {hooks.stale.join(', ')}: installed, but running an older version.
                     Install again to update them.
                   </span>
                 </div>
@@ -2897,7 +2931,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
                 <div className="settings-row">
                   <span className="settings-label">Cannot be hooked</span>
                   <span className="settings-value settings-detail">
-                    {hooks.cannot_hook.join(', ')} — built into kiro-cli
+                    {hooks.cannot_hook.join(', ')}: built into kiro-cli
                   </span>
                 </div>
               )}
