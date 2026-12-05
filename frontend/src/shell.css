@@ -1564,8 +1564,14 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 .qc-model-item:disabled { cursor: default; opacity: 0.6; }
 .qc-model-sub { font-size: var(--fs-meta); color: var(--text-dim); font-weight: 400; }
 .qc-model-effort-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 4px; border-top: 1px solid var(--border); margin-top: 4px; font-size: var(--fs-small); color: var(--text-dim); }
+/* Phone: one row held the folder, the clock, the prompt, the model and Send,
+   which left the prompt "What" and the model "Default mo…". The prompt takes
+   the first row; the controls share the second, and Send sits at its end. */
 @media (max-width: 640px) {
-  .qc-model-btn { max-width: 110px; padding: 6px; }
+  .qc-bar { flex-wrap: wrap; row-gap: 2px; padding: 4px 6px 6px; }
+  .qc-bar .qc-input { order: -1; flex: 1 0 100%; padding: 10px 8px 6px; }
+  .qc-model-btn { flex: 0 1 auto; min-width: 0; max-width: none; padding: 6px; }
+  .qc-bar .qc-send { margin-left: auto; }
 }
 .stats-credits-sub-gap { margin-top: 18px; }
 /* Same padding for every row, so rows that open no folder line up too. */
@@ -1600,6 +1606,19 @@ body.rp-resizing .xterm-pane { pointer-events: none; }
 .session-model-btn.active { background: var(--accent-bg); color: var(--accent); }
 .session-model-pending { color: var(--accent); }
 .session-model-menu { position: fixed; top: auto; bottom: 80px; left: 8px; right: auto; z-index: 60; }
+/* Phone: beside the chips toggle, Queue and Send the model had about 50 px
+   and read "cla…". It gets a row of its own under the message instead. */
+@media (max-width: 640px) {
+  .composer-row:has(> .session-model) {
+    grid-template-areas:
+      "att att att att"
+      "input input input input"
+      "model model model model"
+      "toggle . queue send";
+  }
+  .composer-row .session-model { grid-area: model; }
+  .composer-row:has(> .session-model) .detail-cli-mode-btn { grid-row: 4; }
+}
 .detail-meta-model { color: var(--text-dim); }
 
 /* Finished header in a narrow sidebar: one line. The label gives way first
