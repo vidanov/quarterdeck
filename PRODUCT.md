@@ -24,7 +24,7 @@ It runs the agents the user already uses (kiro-cli in tmux or over ACP) and adds
 
 - Desktop: a pywebview window beside the terminal and call apps, glanced at between other work.
 - Phone: Safari over Tailscale, used to approve or answer while away.
-- Sessions come in states: thinking/running, awaiting approval, idle, done. Control types: managed, foreign, crew, starting.
+- Sessions come in states, shown as Working, Blocked (awaiting approval or error), Link lost, No output and Done. Control types, shown as where a session was started: Started here (managed), Started elsewhere (foreign), Crew, Starting.
 - Secondary views: Collections (archive, snapshots, favourites, projects), Stats, Stacks, Settings (profiles, secrets, deny rules, devices, appearance).
 
 ## Capabilities and Constraints

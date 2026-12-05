@@ -9,6 +9,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import * as collectionsApi from '../api/collections'
 import { useToast } from '../state/ToastContext'
+import { failText } from '../state/failure'
+import LoadError from './LoadError'
 import { useConfirm } from '../state/ConfirmContext'
 import { timeAgo, showPath } from '../utils'
 
@@ -47,13 +49,16 @@ function AddToCollectionBtn({ session }) {
     return () => document.removeEventListener('mousedown', handler)
   }, [open])
 
+  const [colsErr, setColsErr] = useState(false)
+  const loadCols = () => {
+    setColsErr(false)
+    collectionsApi.listCollectionsEnriched()
+      .then(d => setCols((d.collections || []).filter(c => c.source === 'manual')))
+      .catch(() => setColsErr(true))
+  }
   const handleOpen = (e) => {
     e.stopPropagation()
-    if (!open && cols === null) {
-      collectionsApi.listCollectionsEnriched()
-        .then(d => setCols((d.collections || []).filter(c => c.source === 'manual')))
-        .catch(() => setCols([]))
-    }
+    if (!open && cols === null) loadCols()
     setOpen(v => !v)
   }
 
@@ -80,7 +85,8 @@ function AddToCollectionBtn({ session }) {
       >📁+</button>
       {open && (
         <div className="add-to-coll-picker" onClick={e => e.stopPropagation()}>
-          {cols === null && <div className="add-to-coll-loading">Loading…</div>}
+          {colsErr && <LoadError what="collections" onRetry={loadCols} />}
+          {cols === null && !colsErr && <div className="add-to-coll-loading">Loading…</div>}
           {cols !== null && cols.length === 0 && (
             <div className="add-to-coll-empty">No collections yet.<br/>Create one in the Collections tab.</div>
           )}
@@ -288,7 +294,13 @@ function CollectionsSubTab({ sessions, onResumeSession }) {
   const handleDelete = async (collection) => {
     const ok = await askConfirm(`Delete collection "${collection.name}"? Sessions are not deleted.`)
     if (!ok) return
-    await collectionsApi.deleteCollection(collection.id)
+    try {
+      const d = await collectionsApi.deleteCollection(collection.id)
+      if (d?.error) { notify(failText('Delete collection', d.error), 'error'); return }
+    } catch (err) {
+      notify(failText('Delete collection', err), 'error')
+      return
+    }
     setCollections(prev => prev.filter(c => c.id !== collection.id))
     notify(`Collection "${collection.name}" deleted`)
   }

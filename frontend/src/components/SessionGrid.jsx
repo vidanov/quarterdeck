@@ -1,21 +1,23 @@
 import React, { useState, useRef, useMemo, useEffect } from 'react'
 import * as api from '../api/sessions'
 import { useToast } from '../state/ToastContext'
-import { timeAgo, showPath, STATUS_CONFIG, readHistory, writeHistory, historyKey, HISTORY_LIMIT, loadHistoryFromPrefs } from '../utils'
+import { failText } from '../state/failure'
+import { timeAgo, showPath, STATUS_CONFIG, CONTROL_NAMES, readHistory, writeHistory, historyKey, HISTORY_LIMIT, loadHistoryFromPrefs } from '../utils'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import { PasteAttachments } from './PasteAttachments'
 
 const CARD_DOUBLE_CLICK_MS = 180
 const CONTROL_LABEL = {
-  starting: { text: '◆ starting…', title: 'Process launched; waiting for kiro-cli to report its session id' },
-  managed: { text: '◆ managed', title: 'Running under tmux — you can send input' },
-  foreign: { text: '◇ foreign', title: 'Started outside the app — read-only until taken over' },
-  archived: { text: '· archived', title: 'Not running' },
-  crew: { text: '⬡ crew', title: 'KiroCrew ACP session — read-only' },
-  acp: { text: '◉ ACP', title: 'V3 session — input routed via ACP' },
+  starting: { text: `${CONTROL_NAMES.starting}…`, title: 'Process launched; waiting for kiro-cli to report its session id' },
+  managed: { text: CONTROL_NAMES.managed, title: 'Running under tmux — you can send input' },
+  foreign: { text: CONTROL_NAMES.foreign, title: 'Started outside the app — read-only until taken over' },
+  archived: { text: CONTROL_NAMES.archived, title: 'Not running' },
+  crew: { text: CONTROL_NAMES.crew, title: 'KiroCrew ACP session — read-only' },
+  acp: { text: CONTROL_NAMES.acp, title: 'V3 session — input routed via ACP' },
 }
 
 function CardReply({ session, held, onRespondApproval, onRespondPrompt, onSendText }) {
+  const notify = useToast()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   // Per-session input history, shared with the DetailPanel composer via the
@@ -53,7 +55,12 @@ function CardReply({ session, held, onRespondApproval, onRespondPrompt, onSendTe
         </button>
         <button className="card-reply-trust"
                 title="Allow this and all future tool calls for 30 minutes"
-                onClick={() => { api.setTrust(session.id, 30); onRespondApproval(session.id, held.request_id, true) }}>
+                onClick={() => {
+                  api.setTrust(session.id, 30)
+                    .then(d => { if (d?.error) notify(failText('Trust 30m', d.error), 'error') })
+                    .catch(err => notify(failText('Trust 30m', err), 'error'))
+                  onRespondApproval(session.id, held.request_id, true)
+                }}>
           Trust 30m
         </button>
         <span className="card-reply-what" title={JSON.stringify(held.tool_input)}>
@@ -188,9 +195,11 @@ function SessionCard({ session, onClick, onOpenFull, isSelected, onKill, onResta
               .then(est => { if (est && est.display !== undefined) setDurationEstimate(est) })
               .catch(() => {})
           }
+        } else if (d?.error) {
+          notify(failText('Tag', d.error), 'error')
         }
       })
-      .catch(() => {})
+      .catch(err => notify(failText('Tag', err), 'error'))
   }
 
   const startRename = (e) => {
@@ -206,7 +215,8 @@ function SessionCard({ session, onClick, onOpenFull, isSelected, onKill, onResta
     setRenaming(false)
     if (!title || title === (session.title || session.name)) return
     api.renameSession(session.id, title)
-      .then(d => { if (d.error) notify(`Rename failed: ${d.error}`, 'error') })
+      .then(d => { if (d.error) notify(failText('Rename', d.error), 'error') })
+      .catch(err => notify(failText('Rename', err), 'error'))
   }
 
   // Opening the panel reflows the grid, which used to move the card out from

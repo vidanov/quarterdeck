@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useImperativeHandle, forwardRef } f
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import { PasteAttachments } from './PasteAttachments'
 import { usePageVisible } from '../hooks/usePageVisible'
+import { failText } from '../state/failure'
 
 /**
  * SideChat — ask questions about the session without polluting its context.
@@ -117,7 +118,14 @@ const SideChat = forwardRef(function SideChat({ sessionId, notify, respond, runC
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
-    }).catch(() => {})
+    }).then(r => {
+      if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+    }).catch(err => {
+      // Nothing is coming back, so stop the thinking line and give the text back.
+      setThinking(false)
+      setDraft(typedText)
+      notify?.(failText('Side chat', err), 'error')
+    })
   }
 
   // The toggle button — rendered inline where the caller wants it
@@ -125,10 +133,11 @@ const SideChat = forwardRef(function SideChat({ sessionId, notify, respond, runC
     <button
       className={`detail-switch detail-side-btn${open ? ' active' : ''}`}
       title={open ? 'Close side chat' : 'Open side chat — ask questions about this session without polluting its context'}
+      aria-label={open ? 'Close side chat' : 'Open side chat'}
       onClick={handleToggle}
       disabled={opening}
     >
-      {opening ? '…' : '◎ Side'}
+      {opening ? '…' : <><span aria-hidden="true">◎</span><span className="detail-side-label"> Side</span></>}
     </button>
   )
 

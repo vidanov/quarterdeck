@@ -13,6 +13,8 @@ import json
 import re
 from pathlib import Path
 
+from .tool_summary import tool_summary
+
 KIRO_SESSIONS_ROOT = Path.home() / ".kiro" / "sessions"
 
 # Workspace-hash dirs: 16 hex characters (not 'cli' or 'cli-archived-zombies')
@@ -311,7 +313,8 @@ def _transcript_entry(seq: int, entry: dict) -> dict | None:
             "type": "tool_call",
             "text": f"Tool: {p.get('toolName', '?')}",
             "tool_name": p.get("toolName", ""),
-            "tool_input": p.get("args") or {},
+            # A summary, never the arguments: a write's args hold the whole file.
+            "summary": tool_summary(p.get("toolName", ""), p.get("args")),
             "ts": entry.get("timestamp", ""),
         }
 

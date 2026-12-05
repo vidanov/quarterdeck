@@ -7,6 +7,8 @@ import * as secretsApi from '../api/secrets'
 import * as scriptsApi from '../api/scripts'
 import * as sessionsApi from '../api/sessions'
 import { useToast } from '../state/ToastContext'
+import { failText } from '../state/failure'
+import LoadError from './LoadError'
 import { useProfiles } from '../hooks/useProfiles'
 import { useConfirm } from '../state/ConfirmContext'
 import { machineHealth } from './StatsCredits'
@@ -103,8 +105,13 @@ function RemoteSettings() {
       'Remote serving will no longer start automatically after a reboot.', 'Remove')
     if (!ok) return
     setBusy('launchagent')
-    await settingsApi.uninstallLaunchAgent()
-    notify('LaunchAgent removed', 'info')
+    try {
+      const d = await settingsApi.uninstallLaunchAgent()
+      if (d?.error) notify(failText('Removing the LaunchAgent', d.error), 'error')
+      else notify('LaunchAgent removed', 'info')
+    } catch (err) {
+      notify(failText('Removing the LaunchAgent', err), 'error')
+    }
     setBusy('')
     loadStatus()
   }
@@ -565,7 +572,10 @@ function ConciergeSettings({ options }) {
                    onChange={e => {
                      const off = !e.target.checked
                      setAutoSummaryDisabled(off)
-                     settingsApi.saveSettings({ auto_summary_disabled: off }).catch(() => {})
+                     settingsApi.saveSettings({ auto_summary_disabled: off }).catch(err => {
+                       setAutoSummaryDisabled(!off)
+                       notify(failText('Saving', err), 'error')
+                     })
                    }} />
             {autoSummaryDisabled ? 'off' : 'on — one-line context generated on stop events'}
           </label>
@@ -647,18 +657,18 @@ function StartingFolderSettings() {
 
   const saveMode = (m) => {
     setMode(m)
-    settingsApi.saveSettings({ 'dispatch-cwd-mode': m }).catch(() => {})
+    settingsApi.saveSettings({ 'dispatch-cwd-mode': m }).catch(err => notify(failText('Saving', err), 'error'))
   }
 
   const saveFixed = (path) => {
     setFixed(path)
-    settingsApi.saveSettings({ 'dispatch-cwd-fixed': path }).catch(() => {})
+    settingsApi.saveSettings({ 'dispatch-cwd-fixed': path }).catch(err => notify(failText('Saving', err), 'error'))
   }
 
   const pick = () => {
     settingsApi.pickFolder().then(d => {
       if (d.path) saveFixed(d.path)
-    }).catch(() => {})
+    }).catch(err => notify(failText('Folder picker', err), 'error'))
   }
 
   return (
@@ -728,7 +738,7 @@ function ScreenshotsSettings() {
   const pick = () => {
     settingsApi.pickFolder().then(d => {
       if (d.path) save(d.path)
-    }).catch(() => {})
+    }).catch(err => notify(failText('Folder picker', err), 'error'))
   }
 
   return (
@@ -1072,7 +1082,7 @@ function DiskCleanup() {
             </span>
           </p>
 
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-meta)' }}>
             <tbody>
               {rows.map(({ label, key }) => {
                 const entry = sizes[key]
@@ -1108,7 +1118,7 @@ function DiskCleanup() {
         <div style={{ marginTop: 16 }}>
           <p className="cleanup-hint">
             <strong>kiro-crew bundles (kas)</strong> — {kasVersions.length} version{kasVersions.length === 1 ? '' : 's'} installed,
-            current: <code style={{ fontSize: 11 }}>{kasVersions[kasVersions.length - 1]?.version}</code>
+            current: <code style={{ fontSize: 'var(--fs-meta)' }}>{kasVersions[kasVersions.length - 1]?.version}</code>
           </p>
           {oldKas.length > 0 && (
             <>
@@ -1150,7 +1160,7 @@ function DiskCleanup() {
                     <span className="settings-detail">{snap.date}</span>
                     <button
                       className="launcher-cancel"
-                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      style={{ padding: '2px 8px', fontSize: 'var(--fs-meta)' }}
                       disabled={busy}
                       onClick={() => deleteSnapshots([snap.date], `snapshot ${snap.date}`)}
                     >
@@ -1280,13 +1290,14 @@ function DeviceSettings() {
   const notify = useToast()
   const askConfirm = useConfirm()
   const [devices, setDevices] = useState([])
+  const [loadErr, setLoadErr] = useState(false)
   const [newName, setNewName] = useState('')
   const [newToken, setNewToken] = useState(null)
   const [busy, setBusy] = useState(false)
 
   const load = () => settingsApi.listDevices()
-    .then(d => setDevices(d.devices || []))
-    .catch(() => {})
+    .then(d => { setDevices(d.devices || []); setLoadErr(false) })
+    .catch(() => setLoadErr(true))
 
   useEffect(() => { load() }, [])
 
@@ -1324,6 +1335,7 @@ function DeviceSettings() {
         its token here. If no device tokens exist, the legacy single token in{' '}
         <code>~/.osa-kiro/token</code> is used.
       </p>
+      {loadErr && <LoadError what="device tokens" onRetry={load} />}
       {devices.length > 0 && (
         <ul className="device-list">
           {devices.map(d => (
@@ -1392,10 +1404,11 @@ function AuditSettings() {
   const [stats, setStats] = useState(null)
   const [records, setRecords] = useState([])
   const [open, setOpen] = useState(false)
+  const [loadErr, setLoadErr] = useState(false)
 
   const load = () => settingsApi.getAudit(40)
-    .then(d => { setStats(d); setRecords(d.records || []) })
-    .catch(() => {})
+    .then(d => { setStats(d); setRecords(d.records || []); setLoadErr(false) })
+    .catch(() => setLoadErr(true))
 
   useEffect(() => { load() }, [])
 
@@ -1458,7 +1471,9 @@ function AuditSettings() {
       </div>
       {open && (
         <ul className="audit-list">
-          {records.length === 0 && (
+          {loadErr ? (
+            <li><LoadError what="the audit trail" onRetry={load} /></li>
+          ) : records.length === 0 && (
             <li className="audit-empty">Nothing recorded yet.</li>
           )}
           {records.map((entry, i) => (
@@ -1622,12 +1637,15 @@ function RemoteMachinesSettings() {
   const notify = useToast()
   const confirm = useConfirm()
   const [machines, setMachines] = React.useState(null)
+  const [loadErr, setLoadErr] = React.useState(false)
   const [host, setHost] = React.useState('')
   const [label, setLabel] = React.useState('')
   const [busy, setBusy] = React.useState('')
 
   const load = React.useCallback(() => {
-    settingsApi.getRemoteMachines().then(d => setMachines(d.machines || [])).catch(() => setMachines([]))
+    settingsApi.getRemoteMachines()
+      .then(d => { setMachines(d.machines || []); setLoadErr(false) })
+      .catch(() => { setMachines(cur => cur || []); setLoadErr(true) })
   }, [])
   React.useEffect(() => { load() }, [load])
 
@@ -1677,6 +1695,7 @@ function RemoteMachinesSettings() {
         password prompt. Every 10 minutes Quarterdeck copies its session files changed
         in the last 35 days (read only) and checks that the machine reaches the internet.
       </p>
+      {loadErr && <LoadError what="the machine list" onRetry={load} />}
       {machines.length > 0 && (
         <div className="remote-machines-list">
           {machines.map(m => {
@@ -1727,14 +1746,19 @@ function HiddenPrefixesSettings() {
   const notify = useToast()
   const [prefixes, setPrefixes] = React.useState('')
   const [loaded, setLoaded] = React.useState(false)
+  const [loadErr, setLoadErr] = React.useState(false)
 
-  React.useEffect(() => {
+  // A failed read shows Retry, never the defaults: saving those would
+  // overwrite the stored list.
+  const load = React.useCallback(() => {
     settingsApi.getSettings().then(s => {
       const val = s['hidden-title-prefixes']
       setPrefixes(Array.isArray(val) ? val.join(', ') : 'You are Bosun')
       setLoaded(true)
-    }).catch(() => setLoaded(true))
+      setLoadErr(false)
+    }).catch(() => setLoadErr(true))
   }, [])
+  React.useEffect(() => { load() }, [load])
 
   const save = (value) => {
     setPrefixes(value)
@@ -1744,6 +1768,12 @@ function HiddenPrefixesSettings() {
       .catch(() => notify('Could not save', 'error'))
   }
 
+  if (loadErr && !loaded) return (
+    <>
+      <h3 className="settings-title">Hidden session prefixes</h3>
+      <LoadError what="hidden prefixes" onRetry={load} />
+    </>
+  )
   if (!loaded) return null
   return (
     <>
@@ -1771,13 +1801,18 @@ function HiddenPrefixesSettings() {
 function ComposerChipsSettings() {
   const notify = useToast()
   const [chips, setChips] = React.useState(null)
+  const [loadErr, setLoadErr] = React.useState(false)
 
-  React.useEffect(() => {
+  // A failed read shows Retry, never the defaults: editing those would
+  // overwrite the stored chips.
+  const load = React.useCallback(() => {
     settingsApi.getSettings().then(s => {
       const v = s['composer-chips']
       setChips(Array.isArray(v) && v.length ? v.filter(validChip) : DEFAULT_COMPOSER_CHIPS)
-    }).catch(() => setChips(DEFAULT_COMPOSER_CHIPS))
+      setLoadErr(false)
+    }).catch(() => setLoadErr(true))
   }, [])
+  React.useEffect(() => { load() }, [load])
 
   const persist = (list) => {
     settingsApi.saveSettings({ 'composer-chips': list })
@@ -1796,6 +1831,12 @@ function ComposerChipsSettings() {
     update(next)
   }
 
+  if (!chips && loadErr) return (
+    <>
+      <h3 className="settings-title">Composer chips</h3>
+      <LoadError what="composer chips" onRetry={load} />
+    </>
+  )
   if (!chips) return null
   return (
     <>
@@ -1845,6 +1886,7 @@ function ScriptsSettings() {
   const [folders, setFolders] = React.useState([])
   const [cwd, setCwd] = React.useState('')
   const [scripts, setScripts] = React.useState(null)
+  const [scriptsErr, setScriptsErr] = React.useState(false)
   const [imports, setImports] = React.useState(null)
   const [showImports, setShowImports] = React.useState(false)
   const [importing, setImporting] = React.useState(null)
@@ -1868,8 +1910,8 @@ function ScriptsSettings() {
     const target = targetCwd || cwd
     if (!target) { setScripts([]); return }
     scriptsApi.listScripts(target)
-      .then(d => setScripts(d.scripts || []))
-      .catch(() => setScripts([]))
+      .then(d => { setScripts(d.scripts || []); setScriptsErr(false) })
+      .catch(() => { setScripts([]); setScriptsErr(true) })
   }
 
   React.useEffect(() => {
@@ -1981,7 +2023,7 @@ function ScriptsSettings() {
                   <span className="script-import-cmd">{imp.command}</span>
                   <button
                     className="settings-btn settings-btn-primary"
-                    style={{ padding: '2px 10px', fontSize: 11 }}
+                    style={{ padding: '2px 10px', fontSize: 'var(--fs-meta)' }}
                     onClick={() => handleImport(imp)}
                     disabled={importing === imp.name}
                   >{importing === imp.name ? '…' : '+ Add'}</button>
@@ -1996,7 +2038,9 @@ function ScriptsSettings() {
           )}
 
           {/* Script list */}
-          {scripts === null ? (
+          {scriptsErr ? (
+            <LoadError what="scripts" onRetry={() => load(cwd)} />
+          ) : scripts === null ? (
             <p className="cleanup-hint" style={{ color: '#64748b' }}>Loading…</p>
           ) : scripts.length === 0 ? (
             <p className="cleanup-hint" style={{ color: '#64748b' }}>No scripts yet.</p>
@@ -2036,7 +2080,7 @@ function ScriptsSettings() {
                 value={command}
                 onChange={e => setCommand(e.target.value)}
                 onKeyDown={handleKeyDown}
-                style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }}
+                style={{ flex: 1, fontFamily: 'monospace', fontSize: 'var(--fs-meta)' }}
               />
             </div>
             <div className="script-add-row" style={{ marginTop: 4 }}>
@@ -2076,6 +2120,7 @@ function SecretsSettings() {
   const [folders, setFolders] = React.useState([])
   const [cwd, setCwd] = React.useState('')
   const [secrets, setSecrets] = React.useState(null) // null = loading
+  const [secretsErr, setSecretsErr] = React.useState(false)
   const [name, setName] = React.useState('')
   const [value, setValue] = React.useState('')
   const [adding, setAdding] = React.useState(false)
@@ -2095,8 +2140,8 @@ function SecretsSettings() {
     const target = targetCwd || cwd
     if (!target) { setSecrets([]); return }
     secretsApi.listSecrets(target)
-      .then(d => setSecrets(d.secrets || []))
-      .catch(() => setSecrets([]))
+      .then(d => { setSecrets(d.secrets || []); setSecretsErr(false) })
+      .catch(() => { setSecrets([]); setSecretsErr(true) })
   }
 
   React.useEffect(() => {
@@ -2163,7 +2208,9 @@ function SecretsSettings() {
           </div>
 
           {/* Secret list */}
-          {secrets === null ? (
+          {secretsErr ? (
+            <LoadError what="secrets" onRetry={() => load(cwd)} />
+          ) : secrets === null ? (
             <p className="cleanup-hint" style={{ color: '#64748b' }}>Loading…</p>
           ) : secrets.length === 0 ? (
             <p className="cleanup-hint" style={{ color: '#64748b' }}>No secrets for this project yet.</p>
@@ -2242,13 +2289,15 @@ function DenyPatternsSettings() {
   const [installing, setInstalling] = React.useState(null) // pack id being installed
   const [removing, setRemoving] = React.useState(null) // pack id being removed
 
+  const [loadErr, setLoadErr] = React.useState(false)
   const load = () => {
+    setLoadErr(false)
     denyApi.listPatterns()
       .then(d => setPatterns(d.patterns || []))
-      .catch(() => setPatterns([]))
+      .catch(() => { setPatterns([]); setLoadErr(true) })
     denyApi.listPacks()
       .then(d => setPacks(d.packs || []))
-      .catch(() => setPacks([]))
+      .catch(() => { setPacks([]); setLoadErr(true) })
   }
 
   React.useEffect(() => { load() }, [])
@@ -2353,6 +2402,7 @@ function DenyPatternsSettings() {
         during <code>preToolUse</code>. Matching calls are blocked automatically — no approval
         prompt, no agent continuation. Case-insensitive. Toggle to disable without deleting.
       </p>
+      {loadErr && <LoadError what="deny patterns" onRetry={load} />}
       {patterns.length > 0 ? (
         <ul className="deny-list">
           {patterns.map(p => {
@@ -2881,8 +2931,8 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
             <code> kiro-&lt;id&gt;</code>, so they survive a backend restart.
           </p>
           <p className="cleanup-hint">
-            Sessions started by hand elsewhere show as <strong>foreign</strong> and are
-            read-only. Taking one over kills its process and restarts it under tmux,
+            Sessions started by hand elsewhere show as <strong>Started elsewhere</strong> and
+            are read-only. Taking one over kills its process and restarts it under tmux,
             continuing the same conversation.
           </p>
           <ShellSettings />

@@ -123,6 +123,8 @@ class TranscriptErrorBoundary extends React.Component {
   }
 }
 import { useToast } from '../state/ToastContext'
+import { failText } from '../state/failure'
+import LoadError from './LoadError'
 import { useConfirm } from '../state/ConfirmContext'
 import { useSessions } from '../state/SessionsContext'
 import Markdown from './Markdown'
@@ -432,10 +434,14 @@ function SecretsPanel({ cwd, onClose, modal, children }) {
   const [parsed, setParsed] = React.useState([])   // [{name, value}] from paste
   const [savingBatch, setSavingBatch] = React.useState(false)
 
-  React.useEffect(() => {
+  const [loadErr, setLoadErr] = React.useState(false)
+  const reload = React.useCallback(() => {
     if (!cwd) return
-    secretsApi.listSecrets(cwd).then(d => setSecrets(d.secrets || [])).catch(() => setSecrets([]))
+    secretsApi.listSecrets(cwd)
+      .then(d => { setSecrets(d.secrets || []); setLoadErr(false) })
+      .catch(() => { setSecrets(cur => cur || []); setLoadErr(true) })
   }, [cwd])
+  React.useEffect(() => { reload() }, [reload])
 
   React.useEffect(() => {
     if (!modal || !onClose) return
@@ -443,8 +449,6 @@ function SecretsPanel({ cwd, onClose, modal, children }) {
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
   }, [modal, onClose])
-
-  const reload = () => secretsApi.listSecrets(cwd).then(d => setSecrets(d.secrets || [])).catch(() => {})
 
   const handleAdd = () => {
     if (!name.trim() || !value.trim()) return
@@ -493,6 +497,7 @@ function SecretsPanel({ cwd, onClose, modal, children }) {
       <p className="secrets-hint">Injected as env vars at session start. Values in macOS keychain — agent cannot read them.</p>
 
       {/* Existing secrets */}
+      {loadErr && <LoadError what="secrets" onRetry={reload} />}
       {secrets === null ? (
         <div className="secrets-loading">Loading…</div>
       ) : secrets.length > 0 && (
@@ -583,12 +588,16 @@ function TaskStack({ sessionId, stack, setStack, canSend }) {
   const toggleAutoAdvance = () => {
     const next = !autoAdvance
     setAutoAdvanceState(next)
-    api.setAutoAdvance(sessionId, next).catch(() => {})
+    api.setAutoAdvance(sessionId, next).catch(err => {
+      setAutoAdvanceState(!next)
+      notify(failText('Auto-advance', err), 'error')
+    })
   }
 
   const deleteItem = (itemId) => {
     api.deleteStackItem(sessionId, itemId)
-      .then(d => { if (d.items) setStack(d.items) }).catch(() => {})
+      .then(d => { if (d.items) setStack(d.items) })
+      .catch(err => notify(failText('Removing the queue item', err), 'error'))
   }
 
   const moveItem = (fromIdx, toIdx) => {
@@ -972,6 +981,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
           notify(d.error || 'Send failed', 'error')
         }
       })
+      .catch(err => notify(failText('Send to CLI', err), 'error'))
   }
   // Chips bar: auto-open when session is active, collapsible when idle
   const [chipsOpen, setChipsOpen] = useState(() => localStorage.getItem('detail-chips-open') === '1')
@@ -1235,7 +1245,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
           }
         }
       }).catch(() => {})
-    }).catch(() => {})
+    }).catch(err => notify(failText('Closing the shell', err), 'error'))
   }
 
   const shellAct = (path, body) => {
@@ -2033,6 +2043,11 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
         setPrompting(true)
         notify(`Could not answer the prompt: ${d.error}`, 'error')
       })
+      .catch(err => {
+        answeredPromptRef.current = 0
+        setPrompting(true)
+        notify(failText('Answering the prompt', err), 'error')
+      })
       .then(() => onRefresh && setTimeout(onRefresh, 800))
     // Two nudges: the first catches the common case, the second covers a slower
     // redraw. Cheap — one capture-pane each.
@@ -2047,7 +2062,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
       `Hand this session over to ${label}?`,
       'It will be asked to quit here, then reopened there with ' +
       '`cd <dir> && kiro-cli chat --resume-id <id>`. After that it runs outside ' +
-      'the app and shows as foreign.',
+      'the app and shows as Started elsewhere.',
       'Hand off',
     )
     if (!ok) return
@@ -2066,6 +2081,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
         }
         onClose()
       })
+      .catch(err => notify(failText('Handoff', err), 'error'))
       .then(() => { if (onRefresh) setTimeout(onRefresh, 2000) })
   }
 
@@ -2089,11 +2105,20 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     // after pressing send reads as a dropped message.
     setEcho(text)
     const readyAttachments = attachments.filter(a => !a.uploading)
+    // The composer was cleared on submit; a send that did not go through gives
+    // the text back, unless something new was typed meanwhile.
+    const giveBack = () => {
+      if (draftRef.current && !draftRef.current.value) {
+        draftRef.current.value = text
+        setDraft(text)
+      }
+    }
     api.sendInput(session.id, text, readyAttachments)
       .then(d => {
-        if (d.error) { notify(`Send failed: ${d.error}`, 'error'); setEcho('') }
+        if (d.error) { notify(failText('Send', d.error), 'error'); setEcho(''); giveBack() }
         else clearAttachments()
       })
+      .catch(err => { notify(failText('Send', err), 'error'); setEcho(''); giveBack() })
       .finally(() => {
         setSending(false)
         if (onRefresh) setTimeout(onRefresh, 1000)
@@ -2110,9 +2135,11 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
           if (d.ok) {
             setSlashQueue(d.queue)
             notify(`Queued: ${text}`, 'info')
+          } else {
+            notify(failText('Queue', d.error || 'not accepted'), 'error')
           }
         })
-        .catch(() => {})
+        .catch(err => notify(failText('Queue', err), 'error'))
     } else {
       sendText(text)
     }
@@ -2333,7 +2360,8 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     setRenaming(false)
     if (!title || title === (detail?.title || session.title)) return
     api.renameSession(session.id, title)
-      .then(d => { if (d.error) notify(`Rename failed: ${d.error}`, 'error') })
+      .then(d => { if (d.error) notify(failText('Rename', d.error), 'error') })
+      .catch(err => notify(failText('Rename', err), 'error'))
       .then(() => onRefresh && onRefresh())
   }
 
@@ -2639,6 +2667,13 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                     onClick={() => setOverflowOpen(v => !v)}><IconMore /></button>
             {overflowOpen && (
               <div className="detail-overflow-menu" role="menu" onClick={() => setOverflowOpen(false)}>
+                {/* On the phone the star lives here, so the title keeps its room. */}
+                {onToggleFavourite && (
+                  <button className="detail-overflow-item detail-overflow-fav" role="menuitem"
+                          onClick={() => onToggleFavourite(session)}>
+                    {(favourites || []).some(f => f.id === session.id) ? '★ Remove from favourites' : '☆ Add to favourites'}
+                  </button>
+                )}
                 {/* Single-glyph actions moved here from the toolbar */}
                 <button className="detail-overflow-item" role="menuitem"
                         title="Log a correction — agent did something wrong"
@@ -3023,8 +3058,11 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                         title="Forget checkpoint"
                         onClick={() => {
                           api.deleteCheckpoint(session.id, cp.id)
-                            .then(d => setCheckpoints(d.checkpoints || []))
-                            .catch(() => {})
+                            .then(d => {
+                              if (d.error) { notify(failText('Forget checkpoint', d.error), 'error'); return }
+                              setCheckpoints(d.checkpoints || [])
+                            })
+                            .catch(err => notify(failText('Forget checkpoint', err), 'error'))
                         }}
                       >×</button>
                     </span>
@@ -3242,13 +3280,23 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                     ))}
                     <details className="chat-tools">
                       <summary className="chat-tools-summary">▶ {label}</summary>
-                      <div className="chat-tools-list">
-                        {toolCalls.map((tc, idx) => (
-                          <span key={idx} className="chat-tool-chip">
-                            ⚙ {tc.assistantMsg.tools?.map(t => t.name || t).join(', ') || '?'}
-                          </span>
-                        ))}
-                      </div>
+                      {/* One line per call: its name and what it acted on (the
+                          command, path or pattern), from the backend's summary. */}
+                      <ul className="chat-tools-list">
+                        {toolCalls.flatMap((tc, idx) => {
+                          const tools = tc.assistantMsg.tools?.length ? tc.assistantMsg.tools : [{ name: '?' }]
+                          return tools.map((t, k) => {
+                            const name = t.name || (typeof t === 'string' ? t : 'tool')
+                            const summary = t.summary || ''
+                            return (
+                              <li key={`${idx}-${k}`} className="chat-tool-line" title={summary ? `${name}: ${summary}` : name}>
+                                <span className="chat-tool-name">{name}</span>
+                                {summary && <span className="chat-tool-summary">{summary}</span>}
+                              </li>
+                            )
+                          })
+                        })}
+                      </ul>
                     </details>
                     {finalMsg?.text && (
                       <div className="chat-assistant-text">
@@ -3510,8 +3558,10 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                             setDraft('')
                             if (draftRef.current) draftRef.current.value = ''
                             clearAttachments()
+                          } else {
+                            notify(failText('Queue', d.error || 'not accepted'), 'error')
                           }
-                        }).catch(() => {})
+                        }).catch(err => notify(failText('Queue', err), 'error'))
                       }}>
                 + Queue
               </button>
@@ -3530,7 +3580,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                         onClick={() => {
                           api.deleteSlashQueueItem(session.id, item.id)
                             .then(d => setSlashQueue(d.queue || []))
-                            .catch(() => {})
+                            .catch(err => notify(failText('Removing the queued command', err), 'error'))
                         }}>×</button>
                     </li>
                   ))}

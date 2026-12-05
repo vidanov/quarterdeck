@@ -102,12 +102,18 @@ export function ApprovalsProvider({ children }) {
   const dismissAll = useCallback(() => {
     // Optimistic clear, plus the same suppression a single answer gets —
     // otherwise the whole banner returns on the next poll.
+    let ids = []
     setPendingApprovals(prev => {
+      ids = prev.map(a => a.request_id)
       prev.forEach(a => answered.current.set(a.request_id, Date.now()))
       return []
     })
-    approvalsApi.dismissAllApprovals().catch(() => {})
-  }, [])
+    approvalsApi.dismissAllApprovals().catch(() => {
+      // Let the next poll bring them back: they are still waiting.
+      ids.forEach(id => answered.current.delete(id))
+      notify('Dismiss all failed: backend unreachable', 'error')
+    })
+  }, [notify])
 
   // The oldest held call per session: with several waiting, that is the one
   // that has blocked the agent longest, so it is the one to put an Allow next

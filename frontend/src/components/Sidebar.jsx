@@ -147,9 +147,9 @@ export default function Sidebar({
           {review.length > 0 && (
             <section className="sb-group">
               <h2 className="sb-group-head sb-group-sortable">
-                <span>Finished <span className="sb-count">{review.length}</span></span>
+                <span>Done <span className="sb-count">{review.length}</span></span>
                 {onSort && (
-                  <span className="sb-sort" role="group" aria-label="Sort finished sessions">
+                  <span className="sb-sort" role="group" aria-label="Sort done sessions">
                     {SORTS.map(([key, label]) => (
                       <button type="button" key={key}
                               className={`sb-sort-btn ${reviewSort?.key === key ? 'sb-sort-on' : ''}`}

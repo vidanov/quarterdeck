@@ -11,15 +11,15 @@ export class AppErrorBoundary extends React.Component {
     if (this.state.error) {
       return (
         <div style={{display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',height:'100vh',gap:16,padding:32,fontFamily:'system-ui,sans-serif'}}>
-          <div style={{fontSize:18,fontWeight:600,color:'#1e293b'}}>⚠ Something went wrong</div>
-          <div style={{fontSize:12,color:'#94a3b8',fontFamily:'monospace',maxWidth:400,wordBreak:'break-all',textAlign:'center'}}>
+          <div style={{fontSize: 'var(--fs-title)',fontWeight:600,color:'#1e293b'}}>⚠ Something went wrong</div>
+          <div style={{fontSize: 'var(--fs-meta)',color:'#94a3b8',fontFamily:'monospace',maxWidth:400,wordBreak:'break-all',textAlign:'center'}}>
             {String(this.state.error?.message || this.state.error)}
           </div>
-          <button style={{padding:'8px 20px',border:'1px solid #d1d5db',borderRadius:6,background:'#fff',cursor:'pointer',fontSize:13}}
+          <button style={{padding:'8px 20px',border:'1px solid #d1d5db',borderRadius:6,background:'#fff',cursor:'pointer',fontSize: 'var(--fs-small)'}}
                   onClick={() => this.setState({ error: null })}>
             ↺ Reload view
           </button>
-          <button style={{padding:'6px 14px',border:'none',background:'none',cursor:'pointer',fontSize:12,color:'#94a3b8'}}
+          <button style={{padding:'6px 14px',border:'none',background:'none',cursor:'pointer',fontSize: 'var(--fs-meta)',color:'#94a3b8'}}
                   onClick={() => window.location.reload()}>
             Full page reload
           </button>
@@ -41,6 +41,8 @@ import { useConfirm, useConfirmPending } from './state/ConfirmContext'
 import { useSessions } from './state/SessionsContext'
 import { useApprovals } from './state/ApprovalsContext'
 import { partitionByAttention, dockBadgeCount } from './state/attention'
+import { failText, partialFailText } from './state/failure'
+import LoadError from './components/LoadError'
 import DetailPanel from './components/DetailPanel'
 import { CardReply, SessionCard, AttentionBar, sortRows, useRowKeys } from './components/SessionGrid'
 import StacksView from './components/StacksView'
@@ -58,7 +60,7 @@ import Markdown from './components/Markdown'
 import { PasteAttachments, PasteTileCompact } from './components/PasteAttachments'
 import { useProfiles } from './hooks/useProfiles'
 import { usePasteAttachments } from './hooks/usePasteAttachments'
-import { timeAgo, showPath, STATUS_CONFIG, loadHistoryFromPrefs } from './utils'
+import { timeAgo, showPath, STATUS_CONFIG, CONTROL_NAMES, isBlocked, matchesStatusFilter, loadHistoryFromPrefs } from './utils'
 
 const SB_MIN_W = 200
 const SB_MAX_W = 420
@@ -286,7 +288,8 @@ function WallTile({ s, cfg, isLive, isWaiting, focused, onFocus, onOpenFull, onR
     setRenaming(false)
     if (!title || title === (s.title || s.name)) return
     api.renameSession(s.id, title)
-      .then(d => { if (d.error) notify(`Rename failed: ${d.error}`, 'error') })
+      .then(d => { if (d.error) notify(failText('Rename', d.error), 'error') })
+      .catch(err => notify(failText('Rename', err), 'error'))
   }
 
   return (
@@ -348,6 +351,7 @@ function WallTile({ s, cfg, isLive, isWaiting, focused, onFocus, onOpenFull, onR
 }
 
 function ScriptOutputPanel({ scriptId, name, cwd, onClose }) {
+  const notify = useToast()
   const [lines, setLines] = React.useState([])
   const [exitCode, setExitCode] = React.useState(null)
   const [running, setRunning] = React.useState(true)
@@ -390,7 +394,8 @@ function ScriptOutputPanel({ scriptId, name, cwd, onClose }) {
           {running && <span className="script-running-badge">running…</span>}
           {running && (
             <button className="script-kill-btn"
-              onClick={() => scriptsApi.killScript(scriptId).then(() => setRunning(false))}
+              onClick={() => scriptsApi.killScript(scriptId).then(() => setRunning(false))
+                .catch(err => notify(failText('Kill script', err), 'error'))}
               title="Kill script">■ Kill</button>
           )}
           <button className="script-output-close" onClick={onClose}>×</button>
@@ -833,6 +838,7 @@ export default function App() {
   const [archiveError, setArchiveError] = useState(null)
   const [favourites, setFavourites] = useState([])
   const [stats, setStats] = useState(null)
+  const [statsErr, setStatsErr] = useState(false)
   const [statsPeriod, setStatsPeriod] = useState('all')
   const [statsFrom, setStatsFrom] = useState('')
   const [statsTo, setStatsTo] = useState('')
@@ -846,15 +852,17 @@ export default function App() {
     setCleanupLoading(true)
     collectionsApi.getCleanupPreview()
       .then(d => { setCleanupPreview(d); setCleanupLoading(false) })
-      .catch(() => setCleanupLoading(false))
+      .catch(err => { setCleanupLoading(false); notify(failText('Zombie scan', err), 'error') })
   }
   const applyCleanup = async (sessionIds) => {
     if (!(await askConfirm('Delete zombie sessions?', `${sessionIds.length} sessions will be deleted.`, 'Delete'))) return
     collectionsApi.applyCleanup(sessionIds)
       .then(d => {
+        if (d?.error) notify(failText('Cleanup', d.error), 'error')
         loadCleanupPreview() // Refresh
         loadStats() // Refresh stats
       })
+      .catch(err => notify(failText('Cleanup', err), 'error'))
   }
   // Projects state
   const [projectsData, setProjectsData] = useState(null)
@@ -919,8 +927,9 @@ export default function App() {
   }
   const loadStats = (period, from_, to_) => {
     const p = period || statsPeriod
+    setStatsErr(false)
     collectionsApi.getStats({ period: p, from: from_ || statsFrom, to: to_ || statsTo })
-      .then(d => setStats(d)).catch(() => {})
+      .then(d => setStats(d)).catch(() => setStatsErr(true))
   }
   // The view is restored on reload; Stats then has nothing loaded yet.
   useEffect(() => { if (view === 'stats' && !stats) loadStats() }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -959,12 +968,16 @@ export default function App() {
     collectionsApi.getSnapshots().then(d => {
       setSnapshots(d.snapshots || [])
       snapshotsLoaded.current = true
-    }).catch(() => { snapshotsLoaded.current = true })
+    }).catch(() => {
+      // Leave saving locked: the list is still empty here, and saving it would
+      // overwrite the snapshots the backend holds.
+      notify('Could not load snapshots. Reload to try again.', 'error')
+    })
   }, [])
   // Save snapshots to backend on change (only after initial load)
   useEffect(() => {
     if (!snapshotsLoaded.current) return
-    collectionsApi.saveSnapshots(snapshots).catch(() => {})
+    collectionsApi.saveSnapshots(snapshots).catch(err => notify(failText('Saving snapshots', err), 'error'))
   }, [snapshots])
   // Load settings from backend on mount
   const [settingsLoaded, setSettingsLoaded] = useState(false)
@@ -1132,7 +1145,7 @@ export default function App() {
           notify('Could not create snapshot collection', 'error')
         }
       })
-      .catch(() => setScanning(false))
+      .catch(err => { setScanning(false); notify(failText('Snapshot', err), 'error') })
   }
 
   // Answering and replying from the grid, without opening anything. The detail
@@ -1438,7 +1451,9 @@ export default function App() {
 
   const handleBranchSession = (sessionId) => {
     api.branchSession(sessionId)
-      .then(() => refreshBurst([3000]))
+      .then(d => { if (d?.error) notify(failText('Fork', d.error), 'error') })
+      .catch(err => notify(failText('Fork', err), 'error'))
+      .finally(() => refreshBurst([3000]))
   }
 
   const handleCmdBarAction = (action) => {
@@ -1446,9 +1461,10 @@ export default function App() {
       unmarkKilling(action.session_id)
       api.resumeSession(action.session_id)
         .then(d => {
-          if (d.error) notify(`Resume failed: ${d.error}`, 'error')
+          if (d.error) notify(failText('Resume', d.error), 'error')
           else notify('Session resumed')
         })
+        .catch(err => notify(failText('Resume', err), 'error'))
         .finally(() => refreshBurst([800, 2500]))
     } else if (action.action === 'dispatch') {
       api.dispatch({ task: action.task || '', cwd: action.cwd || '' })
@@ -1456,6 +1472,7 @@ export default function App() {
           if (d.error) notify(`Dispatch failed: ${d.error}`, 'error')
           else notify(`Launched: ${(action.task || '').slice(0, 50)}`)
         })
+        .catch(err => notify(failText('Dispatch', err), 'error'))
         .finally(() => refreshBurst([800, 2500]))
     } else if (action.action === 'filter_project') {
       changeView('projects')
@@ -1475,20 +1492,26 @@ export default function App() {
     setRestoring(true)
     // Sequential with a gap: each resume spawns a process and waits for its
     // session id, so firing them all at once would race for correlation.
+    let failed = 0
+    const fail = () => { failed += 1 }
     snap.sessions.reduce((chain, s, i) => chain.then(() => new Promise(resolve => {
       setTimeout(() => {
-        api.resumeSession(s.id).then(resolve).catch(resolve)
+        api.resumeSession(s.id).then(d => { if (d?.error) fail() }, fail).finally(resolve)
       }, i * 2000)
     })), Promise.resolve()).then(() => {
       setRestoring(false)
+      if (failed) notify(partialFailText('Resume', failed, snap.sessions.length), 'error')
       refreshBurst([2000])
     })
   }
 
   const handleDeleteSnapshot = (snapId) => {
     collectionsApi.deleteCollection(snapId)
-      .then(() => collectionsApi.getSnapshots().then(d => setSnapshots(d.snapshots || [])))
-      .catch(() => setSnapshots(prev => prev.filter(s => s.id !== snapId)))
+      .then(d => {
+        if (d?.error) { notify(failText('Delete snapshot', d.error), 'error'); return }
+        return collectionsApi.getSnapshots().then(d2 => setSnapshots(d2.snapshots || []))
+      })
+      .catch(err => notify(failText('Delete snapshot', err), 'error'))
   }
 
   // Immediate search — used for the initial tab load and programmatic calls.
@@ -1588,9 +1611,11 @@ export default function App() {
     if (isFav) {
       collectionsApi.removeFavourite(session.id)
         .then(() => setFavourites(prev => prev.filter(f => f.id !== session.id)))
+        .catch(err => notify(failText('Removing the favourite', err), 'error'))
     } else {
       collectionsApi.addFavourite(session.id)
         .then(() => setFavourites(prev => [...prev, { id: session.id, title: session.title, cwd: session.cwd, cwd_display: session.cwd_display, name: session.name || '' }]))
+        .catch(err => notify(failText('Adding the favourite', err), 'error'))
     }
   }
 
@@ -1600,7 +1625,8 @@ export default function App() {
       .then(r => {
         if (r.error) notify(`Launch failed: ${r.error}`, 'error')
         else refreshBurst([1000, 3000])
-      }),
+      })
+      .catch(err => notify(failText('Launch', err), 'error')),
   })
 
   // The backend refuses to delete a live session, and says so in a 200 body.
@@ -1670,7 +1696,11 @@ export default function App() {
     const newName = window.prompt('Rename session:', session.title)
     if (newName !== null && newName.trim() && newName !== session.title) {
       api.renameSession(session.id, newName.trim())
-        .then(() => setArchiveResults(prev => prev.map(s => s.id === session.id ? { ...s, title: newName.trim() } : s)))
+        .then(d => {
+          if (d?.error) { notify(failText('Rename', d.error), 'error'); return }
+          setArchiveResults(prev => prev.map(s => s.id === session.id ? { ...s, title: newName.trim() } : s))
+        })
+        .catch(err => notify(failText('Rename', err), 'error'))
     }
   }
 
@@ -1678,11 +1708,11 @@ export default function App() {
     fetch(`/api/sessions/${session.id}/duplicate`, { method: 'POST' })
       .then(r => r.json())
       .then(d => {
-        if (d.error) { console.error('duplicate failed:', d.error); return }
+        if (d.error) { notify(failText('Duplicate', d.error), 'error'); return }
         // Switch to active view so the new session appears immediately
         setView('active')
       })
-      .catch(e => console.error('duplicate error:', e))
+      .catch(err => notify(failText('Duplicate', err), 'error'))
   }
 
   const handleRunScript = async (script) => {
@@ -1757,9 +1787,7 @@ export default function App() {
     const effectiveControl = s.control === 'starting' ? 'managed' : s.control
     return (
       !killing.has(s.id) &&
-      (!statusFilter || (statusFilter === 'thinking'
-        ? (s.status === 'thinking' || s.status === 'running')
-        : s.status === statusFilter)) &&
+      matchesStatusFilter(s, statusFilter) &&
       // Group cards have no single control value — show in all views.
       (controlFilter === 'all' || effectiveControl === controlFilter || s._isGroupCard) &&
       (!folderFilter || s.cwd === folderFilter || s._isGroupCard)
@@ -2139,9 +2167,9 @@ export default function App() {
                   {/* Control filter */}
                   {[
                     ['all', 'All'],
-                    ['managed', 'Managed'],
-                    ['foreign', 'Foreign'],
-                    ['crew', 'Crew'],
+                    ['managed', CONTROL_NAMES.managed],
+                    ['foreign', CONTROL_NAMES.foreign],
+                    ['crew', CONTROL_NAMES.crew],
                   ].filter(([key]) => key !== 'crew' || showCrew).map(([key, label]) => {
                     const n = key === 'all' ? active.length : active.filter(s => s.control === key).length
                     const isActive = controlFilter === key
@@ -2157,13 +2185,14 @@ export default function App() {
                       </button>
                     )
                   })}
-                  {/* Status chips — only Waiting (approval needed); Thinking and Idle removed */}
+                  {/* One status chip: Blocked (approval waiting or failed), the
+                      same set the rows and the pill call Blocked. */}
                   <span className="toolbar-divider" />
-                  {active.filter(s => s.status === 'awaiting-approval').length > 0 && (
+                  {active.filter(isBlocked).length > 0 && (
                     <button
                       className={`status-chip ${statusFilter === 'awaiting-approval' ? 'active' : ''}`}
                       onClick={() => changeStatusFilter(statusFilter === 'awaiting-approval' ? null : 'awaiting-approval')}>
-                      ⏸ Waiting <span className="control-filter-count">{active.filter(s => s.status === 'awaiting-approval').length}</span>
+                      Blocked <span className="control-filter-count">{active.filter(isBlocked).length}</span>
                     </button>
                   )}
                   {showHidden && (
@@ -2315,7 +2344,7 @@ export default function App() {
                   {review.length > 0 && (
                     <>
                       <div className="section-head">
-                        <span className="section-title">Review</span>
+                        <span className="section-title">Done</span>
                         <span className="section-count">{review.length}</span>
                         <span className="review-sort">
                           {[['age', 'Recent'], ['cwd', 'Folder'], ['status', 'Status']].map(([key, label]) => (
@@ -2409,7 +2438,9 @@ export default function App() {
               />
             </Suspense>
           )}
-          {view === 'stats' && !stats && <div className="empty">Loading stats…</div>}
+          {view === 'stats' && !stats && (statsErr
+            ? <LoadError what="stats" onRetry={() => loadStats()} />
+            : <div className="empty">Loading stats…</div>)}
           {view === 'stats' && stats && (
             <div className="stats-panel">
               <div className="stats-period-bar">
@@ -2443,14 +2474,14 @@ export default function App() {
               </div>
 
               <Suspense fallback={null}>
-                <StatsCredits onOpenFolder={(cwd) => settingsApi.openFolder(cwd)} />
+                <StatsCredits onOpenFolder={(cwd) => settingsApi.openFolder(cwd).catch(err => notify(failText('Open folder', err), 'error'))} />
               </Suspense>
 
               <div className="stats-section">
                 <h3 className="stats-title">Top Projects (by messages)</h3>
                 <div className="stats-bars">
                   {stats.top_projects.map((p) => (
-                    <div key={p.name} className="stats-bar-row clickable" onClick={() => { if (p.cwd) settingsApi.openFolder(p.cwd) }}>
+                    <div key={p.name} className="stats-bar-row clickable" onClick={() => { if (p.cwd) settingsApi.openFolder(p.cwd).catch(err => notify(failText('Open folder', err), 'error')) }}>
                       <span className="stats-bar-label" title={p.cwd}>{p.name}</span>
                       <div className="stats-bar-track">
                         <div className="stats-bar-fill" style={{ width: `${(p.messages / stats.top_projects[0].messages) * 100}%` }}></div>
@@ -2694,7 +2725,10 @@ export default function App() {
             const readyAtts = wallAttachments.filter(a => !a.uploading)
             if (!wallInput.trim() && readyAtts.length === 0) return
             if (!wallFocused) return
-            api.sendInput(wallFocused.id, wallInput.trim(), readyAtts)
+            const sent = wallInput.trim()
+            api.sendInput(wallFocused.id, sent, readyAtts)
+              .then(d => { if (d?.error) { notify(failText('Send', d.error), 'error'); setWallInput(cur => cur || sent) } })
+              .catch(err => { notify(failText('Send', err), 'error'); setWallInput(cur => cur || sent) })
             setWallInput('')
             clearWallAttachments()
             // Keep sheet open so user can see response arrive — don't close
@@ -2709,8 +2743,8 @@ export default function App() {
                   <img src="/app/icon-32.png" alt="" className="wall-logo" />
                   <span className="wall-brand">Quarterdeck</span>
                   {[
-                    { key: 'thinking', label: 'thinking', filter: s => s.status === 'thinking' || s.status === 'running' },
-                    { key: 'waiting', label: 'waiting', filter: s => s.status === 'awaiting-approval' },
+                    { key: 'thinking', label: 'working', filter: s => s.status === 'thinking' || s.status === 'running' },
+                    { key: 'waiting', label: 'blocked', filter: isBlocked },
                   ].map(({ key, label, filter }) => {
                     const count = shownActiveWithFav.filter(filter).length
                     return count > 0 ? (
