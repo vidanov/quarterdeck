@@ -37,7 +37,7 @@ from . import v3 as v3mod
 from . import usage as usage_mod
 from . import remote_usage
 from . import workspace
-from .cache import LruCache
+from .cache import LruCache, cached_json, metadata_json
 from .logs import rotate_if_big
 from .config import (
     AGENTS_DIR, BUILTIN_AGENTS, CAPTURE_LINES, DEFAULT_AGENT_KEY, CORRECTIONS_DIR, DELIVERY_DIR, EFFORTS,
@@ -748,12 +748,38 @@ def _proc_tree() -> dict[int, dict]:
         return _proc_tree_cache["data"]
 
 
-def _find_subagent_count(session_id: str, lock_data: dict | None) -> int:
+def _proc_children(tree: dict[int, dict]) -> dict[int, list[int]]:
+    """{ppid: [child pids]} for a _proc_tree snapshot."""
+    children: dict[int, list[int]] = {}
+    for pid, info in tree.items():
+        children.setdefault(info["ppid"], []).append(pid)
+    return children
+
+
+def _lock_pids(lock_files) -> dict[str, int]:
+    """{session id: pid} from .lock files, through read_lock's parse cache."""
+    pids: dict[str, int] = {}
+    for lock_file in lock_files:
+        data = read_lock(lock_file.stem)
+        pid = data.get("pid", 0) if isinstance(data, dict) else 0
+        if isinstance(pid, int) and pid:
+            pids[lock_file.stem] = pid
+    return pids
+
+
+def _find_subagent_count(session_id: str, lock_data: dict | None,
+                         lock_pids: dict[str, int] | None = None,
+                         children: dict[int, list[int]] | None = None) -> int:
     """Count kiro-cli sub-agents spawned by this session.
 
     Sub-agents are kiro-cli chat processes whose ancestor chain passes through
     the bun/tui.js process of the parent session. Each sub-agent has its own
     lock file in SESSIONS_DIR.
+
+    `lock_pids` and `children` are built once per scan by _do_sessions_scan.
+    Without them this globbed *.lock across the 10,967-entry sessions folder
+    for every managed session, and its descendant walk went through the whole
+    process table once per visited pid.
     """
     if not lock_data:
         return 0
@@ -779,34 +805,22 @@ def _find_subagent_count(session_id: str, lock_data: dict | None) -> int:
         if not parent_bun_pid:
             return 0
 
-        # Build a set of all pids that are descendants of parent_bun_pid
-        def descendants(root: int) -> set[int]:
-            result: set[int] = set()
-            queue = [root]
-            while queue:
-                pid = queue.pop()
-                for child_pid, info in tree.items():
-                    if info["ppid"] == pid and child_pid not in result:
-                        result.add(child_pid)
-                        queue.append(child_pid)
-            return result
+        if children is None:
+            children = _proc_children(tree)
+        if lock_pids is None:
+            lock_pids = _lock_pids(SESSIONS_DIR.glob("*.lock"))
 
-        child_pids = descendants(parent_bun_pid)
+        # Every pid below parent_bun_pid.
+        child_pids: set[int] = set()
+        queue = [parent_bun_pid]
+        while queue:
+            for child_pid in children.get(queue.pop(), ()):
+                if child_pid not in child_pids:
+                    child_pids.add(child_pid)
+                    queue.append(child_pid)
 
-        # Load all other session lock pids
-        count = 0
-        for lock_file in SESSIONS_DIR.glob("*.lock"):
-            child_sid = lock_file.stem
-            if child_sid == session_id:
-                continue
-            try:
-                child_lock = json.loads(lock_file.read_text())
-                child_pid = child_lock.get("pid", 0)
-                if child_pid and child_pid in child_pids and is_process_alive(child_pid):
-                    count += 1
-            except Exception:
-                continue
-        return count
+        return sum(1 for sid, pid in lock_pids.items()
+                   if sid != session_id and pid in child_pids and is_process_alive(pid))
     except Exception:
         return 0
 
@@ -821,15 +835,8 @@ def is_process_alive(pid: int) -> bool:
 
 
 def read_lock(session_id: str) -> dict | None:
-    """Read .lock file if it exists."""
-    lock_path = SESSIONS_DIR / f"{session_id}.lock"
-    if not lock_path.exists():
-        return None
-    try:
-        data = json.loads(lock_path.read_text())
-        return data
-    except (json.JSONDecodeError, OSError):
-        return None
+    """Read .lock file if it exists. Parsed once per change: see cached_json."""
+    return cached_json(SESSIONS_DIR / f"{session_id}.lock", None)
 
 
 def read_metadata(session_id: str) -> dict | None:
@@ -837,13 +844,21 @@ def read_metadata(session_id: str) -> dict | None:
     # V3: sess_* prefix → workspace-hash directory layout
     if v3mod.is_v3_session(session_id):
         return v3mod.read_metadata(session_id)
-    json_path = SESSIONS_DIR / f"{session_id}.json"
-    if not json_path.exists():
-        return None
-    try:
-        return json.loads(json_path.read_text())
-    except (json.JSONDecodeError, OSError):
-        return None
+    # Parsed once per change. A pool of its own, bounded, because the projects
+    # view reads every session's metadata and must not evict settings.
+    return cached_json(SESSIONS_DIR / f"{session_id}.json", None, cache=metadata_json)
+
+
+def _read_metadata_view(session_id: str) -> dict | None:
+    """read_metadata for a pass over the whole archive: read-only, uncopied.
+
+    The projects view reads all 5,050 .json files (65 MB). Copying each, and
+    pushing each through the 256-entry pool, cost more than parsing it.
+    """
+    if v3mod.is_v3_session(session_id):
+        return v3mod.read_metadata(session_id)
+    return cached_json(SESSIONS_DIR / f"{session_id}.json", None, cache=metadata_json,
+                       copy=False, store=False)
 
 
 # ponytail: per-session mtime+size cache for tail_jsonl; avoids re-reading unchanged files
@@ -1772,10 +1787,9 @@ _names_lock = threading.Lock()
 
 
 def _load_names() -> dict:
-    try:
-        return json.loads(_NAMES_FILE.read_text())
-    except Exception:
-        return {}
+    # Called once per session per scan (meta_title), and the projects view
+    # reads every session: 5,050 reads of this file cost 0.4 s a pass.
+    return cached_json(_NAMES_FILE, {})
 
 
 def _save_names(names: dict) -> None:
@@ -1783,7 +1797,9 @@ def _save_names(names: dict) -> None:
 
 
 def _get_deck_name(session_id: str) -> str:
-    return _load_names().get(session_id, "")
+    # Read-only, so no copy: this runs once per session in a projects pass.
+    names = cached_json(_NAMES_FILE, {}, copy=False)
+    return names.get(session_id, "") if isinstance(names, dict) else ""
 
 
 def _set_deck_name(session_id: str, name: str) -> None:
@@ -2271,7 +2287,12 @@ def _do_sessions_scan() -> dict:
     if not concierge_session_id and concierge.is_alive():
         concierge_session_id = concierge._find_session_id()
 
-    for lock_file in (SESSIONS_DIR.glob("*.lock") if SESSIONS_DIR.exists() else []):
+    # One listing of the lock files per scan, shared with the subagent counts
+    # below; the pid map and process-children map are built on first need.
+    lock_files = list(SESSIONS_DIR.glob("*.lock")) if SESSIONS_DIR.exists() else []
+    subagent_inputs: tuple | None = None
+
+    for lock_file in lock_files:
         session_id = lock_file.stem
         
         # Skip the concierge session — it's internal to Quarterdeck
@@ -2309,6 +2330,11 @@ def _do_sessions_scan() -> dict:
         is_starting = not is_managed and session_id in starting_ids
         pane = tmux.capture(session_id, 30) if is_managed else ""
         status = detect_status(session_id, lock_data, pane)
+        subagent_count = 0
+        if is_managed:
+            if subagent_inputs is None:
+                subagent_inputs = (_lock_pids(lock_files), _proc_children(_proc_tree()))
+            subagent_count = _find_subagent_count(session_id, lock_data, *subagent_inputs)
         sessions.append({
             "id": session_id,
             "title": raw_title[:200],
@@ -2340,7 +2366,7 @@ def _do_sessions_scan() -> dict:
             "stalled": _is_stalled(session_id, status, meta),
             "trust_until": _trust_until(session_id) or None,
             "context_pct": _context_pct(pane),
-            "subagent_count": _find_subagent_count(session_id, lock_data) if is_managed else 0,
+            "subagent_count": subagent_count,
             # jsonl mtime — lets the frontend detect when a session's conversation
             # has not changed and skip re-fetching or back off poll frequency.
             "jsonl_mtime": (SESSIONS_DIR / f"{session_id}.jsonl").stat().st_mtime
@@ -4550,9 +4576,13 @@ def get_pane(session_id: str, lines: int = CAPTURE_LINES):
     lines = max(1, min(int(lines), MAX_CAPTURE_LINES))
     pane = tmux.capture(session_id, lines)
     size = tmux.geometry(session_id)
-    return {"managed": True, "pane": pane,
+    body = {"managed": True, "pane": pane,
             "cols": size[0] if size else 0, "rows": size[1] if size else 0,
             "awaiting_prompt": pane_awaiting_approval(pane)}
+    # tmux timed out: `pane` is the last good capture, not the screen now.
+    if tmux.capture_is_stale(session_id):
+        body["stale"] = True
+    return body
 
 
 @app.get("/api/sessions/{session_id}/live")
@@ -6481,9 +6511,12 @@ def _path_is_within(raw_path: str, root: Path) -> bool:
 def _invalidate_projects_cache() -> None:
     """Drop the project scan cache after session metadata changes."""
     cache = globals().get("_projects_cache")
-    if isinstance(cache, dict):
-        cache["data"] = None
-        cache["ts"] = 0.0
+    lock = globals().get("_projects_state_lock")
+    if isinstance(cache, dict) and lock is not None:
+        with lock:
+            cache["data"] = None
+            cache["ts"] = 0.0
+            cache["gen"] = cache.get("gen", 0) + 1
 
 
 @app.post("/api/sessions/{session_id}/delete")
@@ -7853,11 +7886,10 @@ def _load_settings() -> dict:
     # Reads SETTINGS_FILE through this module's own name rather than calling
     # config.read_settings(), so tests that repoint the file still repoint it.
     # concierge.py uses the config helper because it cannot import this module.
+    # Parsed once per change (cached_json) and handed out as a copy, since
+    # callers update the dict and pass it to _save_settings.
     with _settings_lock:
-        try:
-            return json.loads(SETTINGS_FILE.read_text())
-        except (json.JSONDecodeError, OSError, ValueError):
-            return {}
+        return cached_json(SETTINGS_FILE, {})
 
 
 def _save_settings(data: dict):
@@ -10193,8 +10225,130 @@ def delete_paste(session_id: str, name: str):
 
 
 # --- Projects view ---
-_projects_cache: dict = {"data": None, "ts": 0.0}
+# `gen` moves on every invalidation, so a refresh that started before a delete
+# cannot publish the list from before it.
+_projects_cache: dict = {"data": None, "ts": 0.0, "gen": 0}
 PROJECTS_TTL = 60.0  # seconds; the scan walks every session file, so avoid redoing it per poll
+_projects_state_lock = threading.Lock()   # guards _projects_cache and _projects_refreshing
+_projects_compute_lock = threading.Lock()  # one scan at a time, however it was started
+_projects_refreshing = False
+
+# Turn and message counts per transcript, keyed by its mtime and size, kept
+# across restarts. Counting meant json.loads on every line of every transcript:
+# 1.3 GB, 20 s warm, logged p50 41 s and max 197 s. One 48 MB line held the GIL
+# for 700 ms, and every other request in the process waited on it. Now only a
+# transcript whose mtime or size moved is read again, and its lines are not
+# parsed: see _transcript_counts.
+PROJECTS_COUNTS_FILE = STATE_DIR / "projects-counts.json"
+_PROJECTS_COUNTS_VERSION = 1
+_projects_counts: dict | None = None  # name -> [mtime_ns, size, turns, messages]
+_projects_counts_dir: str | None = None  # the SESSIONS_DIR those names are in
+_projects_counts_lock = threading.Lock()
+
+# kiro-cli writes every transcript line as {"version":"v1","kind":"<Kind>",...},
+# so the kind can be read off the start of the line without parsing it.
+_TRANSCRIPT_KIND = re.compile(rb'\{\s*"version"\s*:\s*"[^"]{0,32}"\s*,\s*"kind"\s*:\s*"([A-Za-z]+)"')
+_TRANSCRIPT_CHUNK = 1024 * 1024  # longer lines are skipped unless their prefix names the kind
+
+
+def _transcript_counts(path: Path) -> tuple[int, int]:
+    """(turns, assistant messages) in one transcript, without parsing its lines.
+
+    A line whose prefix names its kind is counted from that prefix. That
+    includes Prompt lines over 1 MB, which carry the steering context: 107 of
+    them in the 200 largest transcripts here, so skipping long lines outright
+    would have dropped real turns. A line without that prefix is parsed only if
+    it is under 1 MB and mentions one of the two kinds at all, the same test
+    _stats_jsonl_counts uses.
+    """
+    turns = messages = 0
+    with open(path, "rb") as f:
+        while True:
+            head = f.readline(_TRANSCRIPT_CHUNK)
+            if not head:
+                break
+            tail = head
+            long_line = False
+            while not tail.endswith(b"\n"):
+                more = f.readline(_TRANSCRIPT_CHUNK)
+                if not more:
+                    break
+                long_line = True
+                tail = more
+            match = _TRANSCRIPT_KIND.match(head)
+            if match:
+                # A line still being written has no closing brace yet; the old
+                # json.loads count skipped it too.
+                if not tail.rstrip().endswith(b"}"):
+                    continue
+                kind = match.group(1)
+            elif long_line or (b'"Prompt"' not in head and b'"AssistantMessage"' not in head):
+                continue
+            else:
+                try:
+                    entry = json.loads(head)
+                except ValueError:
+                    continue
+                kind = entry.get("kind", "") if isinstance(entry, dict) else ""
+                kind = kind.encode() if isinstance(kind, str) else b""
+            if kind == b"Prompt":
+                turns += 1
+            elif kind == b"AssistantMessage":
+                messages += 1
+    return turns, messages
+
+
+def _load_projects_counts(folder: str) -> dict:
+    try:
+        data = json.loads(PROJECTS_COUNTS_FILE.read_text())
+        if (data.get("version") == _PROJECTS_COUNTS_VERSION and data.get("dir") == folder
+                and isinstance(data.get("files"), dict)):
+            return data["files"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {}
+
+
+def _projects_counts_for(names_and_stats: list[tuple[str, Path, os.stat_result]]) -> dict[str, tuple[int, int]]:
+    """Counts for every listed transcript, reading only the changed ones.
+
+    Saves the cache when anything was counted or dropped. Entries for
+    transcripts no longer on disk are dropped.
+    """
+    global _projects_counts, _projects_counts_dir
+    folder = str(SESSIONS_DIR)
+    with _projects_counts_lock:
+        # Names are only unique within one folder; a test or a moved archive
+        # must not be answered from another folder's counts.
+        if _projects_counts is None or _projects_counts_dir != folder:
+            _projects_counts = _load_projects_counts(folder)
+            _projects_counts_dir = folder
+        cache = _projects_counts
+    out: dict[str, tuple[int, int]] = {}
+    changed = False
+    for name, path, st in names_and_stats:
+        hit = cache.get(name)
+        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            out[name] = (hit[2], hit[3])
+            continue
+        try:
+            turns, messages = _transcript_counts(path)
+        except OSError:
+            continue
+        cache[name] = [st.st_mtime_ns, st.st_size, turns, messages]
+        out[name] = (turns, messages)
+        changed = True
+    listed = {name for name, _, _ in names_and_stats}
+    for name in [n for n in cache if n not in listed]:
+        del cache[name]
+        changed = True
+    if changed:
+        try:
+            _atomic_write_json(PROJECTS_COUNTS_FILE,
+                               {"version": _PROJECTS_COUNTS_VERSION, "dir": folder, "files": cache})
+        except OSError:
+            pass  # the in-memory cache still saves the work for this process
+    return out
 
 
 @app.get("/api/projects")
@@ -10203,14 +10357,74 @@ def get_projects(refresh: bool = False):
     Get sessions grouped by project with:
     - Hot projects (most recent activity, most turns)
     - Abandoned threads (started but no activity in 7+ days)
+
+    Answers from the last result. One older than PROJECTS_TTL is refreshed in
+    the background, one refresh at a time, and served meanwhile. Only the first
+    call, a call after an invalidation, and an explicit refresh wait for a scan.
     """
+    global _projects_refreshing
+    if not SESSIONS_DIR.exists():
+        return {"projects": [], "hot": [], "abandoned": []}
+    with _projects_state_lock:
+        cached = _projects_cache["data"]
+        age = time.time() - _projects_cache["ts"]
+        start = (cached is not None and not refresh and age >= PROJECTS_TTL
+                 and not _projects_refreshing)
+        if start:
+            _projects_refreshing = True
+    if cached is not None and not refresh:
+        if start:
+            try:
+                threading.Thread(target=_projects_background_refresh, daemon=True,
+                                 name="projects-refresh").start()
+            except BaseException:
+                with _projects_state_lock:
+                    _projects_refreshing = False
+                raise
+        return {**cached, "cached": True, "age_seconds": round(age, 1)}
+    # An explicit refresh wants a scan that started after it asked; a first
+    # call takes whatever a scan running meanwhile publishes.
+    return _projects_refresh_now(newer_than=time.time() if refresh else None)
+
+
+def _projects_background_refresh() -> None:
+    global _projects_refreshing
+    try:
+        _projects_refresh_now(background=True)
+    except Exception:
+        pass  # the last result keeps being served; the next stale call retries
+    finally:
+        with _projects_state_lock:
+            _projects_refreshing = False
+
+
+def _projects_refresh_now(background: bool = False, newer_than: float | None = None):
+    """Scan, publish and return the result, never two scans at once.
+
+    A caller that finds a scan running waits for it, then returns what it
+    published instead of scanning again: any result, or with `newer_than` one
+    from a scan that started at or after that time. A scan that an
+    invalidation overtook publishes nothing (`gen`), so the waiter scans.
+    """
+    with _projects_compute_lock:
+        with _projects_state_lock:
+            cached, ts, gen = _projects_cache["data"], _projects_cache["ts"], _projects_cache["gen"]
+        if (not background and cached is not None
+                and (newer_than is None or ts >= newer_than)):
+            return {**cached, "cached": False, "age_seconds": round(time.time() - ts, 1)}
+        started = time.time()
+        payload = _compute_projects()
+        with _projects_state_lock:
+            if _projects_cache["gen"] == gen:
+                _projects_cache["data"] = payload
+                _projects_cache["ts"] = started
+    return {**payload, "cached": False, "age_seconds": 0}
+
+
+def _compute_projects() -> dict:
+    """One full pass over SESSIONS_DIR: {projects, hot, abandoned}."""
     from datetime import datetime, timezone, timedelta
     from collections import defaultdict
-
-    cached = _projects_cache["data"]
-    if cached is not None and not refresh and (time.time() - _projects_cache["ts"]) < PROJECTS_TTL:
-        return {**cached, "cached": True,
-                "age_seconds": round(time.time() - _projects_cache["ts"], 1)}
 
     if not SESSIONS_DIR.exists():
         return {"projects": [], "hot": [], "abandoned": []}
@@ -10245,10 +10459,22 @@ def get_projects(refresh: bool = False):
             return Path(cwd).name, cwd
         return None, None
 
+    # Transcript counts first, in one pass over the folder: only transcripts
+    # whose mtime or size moved since the last scan are read.
+    json_files = list(SESSIONS_DIR.glob("*.json"))
+    transcripts = []
+    for json_file in json_files:
+        jsonl_path = SESSIONS_DIR / f"{json_file.stem}.jsonl"
+        try:
+            transcripts.append((jsonl_path.name, jsonl_path, jsonl_path.stat()))
+        except OSError:
+            continue  # no transcript yet, or deleted under the scan
+    counts = _projects_counts_for(transcripts)
+
     # Process all sessions
-    for json_file in SESSIONS_DIR.glob("*.json"):
+    for json_file in json_files:
         session_id = json_file.stem
-        meta = read_metadata(session_id)
+        meta = _read_metadata_view(session_id)
         if not meta:
             continue
 
@@ -10261,25 +10487,7 @@ def get_projects(refresh: bool = False):
         if not proj_name:
             continue
 
-        # Count turns and messages from JSONL
-        jsonl_path = SESSIONS_DIR / f"{session_id}.jsonl"
-        turn_count = 0
-        msg_count = 0
-        if jsonl_path.exists():
-            try:
-                with open(jsonl_path) as f:
-                    for line in f:
-                        try:
-                            entry = json.loads(line)
-                            kind = entry.get("kind", "")
-                            if kind == "Prompt":
-                                turn_count += 1
-                            elif kind == "AssistantMessage":
-                                msg_count += 1
-                        except:
-                            continue
-            except:
-                pass
+        turn_count, msg_count = counts.get(f"{session_id}.jsonl", (0, 0))
 
         # Check if active
         lock_data = read_lock(session_id)
@@ -10385,14 +10593,11 @@ def get_projects(refresh: bool = False):
     # Sort abandoned by days_inactive descending
     abandoned.sort(key=lambda a: a["days_inactive"], reverse=True)
 
-    payload = {
+    return {
         "projects": project_list,
         "hot": hot_projects[:5],
         "abandoned": abandoned[:20],
     }
-    _projects_cache["data"] = payload
-    _projects_cache["ts"] = time.time()
-    return {**payload, "cached": False, "age_seconds": 0}
 
 
 # --- Credit usage ---

@@ -14,6 +14,12 @@ class DeliveryIndex:
         self.records = {}
         self.offsets = {}
         self.ready = False
+        # True while records or offsets hold anything index.json does not.
+        # The run loop used to checkpoint every 5 s whether or not anything had
+        # changed: a 4.8 MB rewrite every pass, about 80 GB a day, for an index
+        # whose source files are appended a few times a day. The indexing
+        # thread was inside checkpoint() in 56 of 158 stall dumps.
+        self.dirty = False
         self.stop = threading.Event()
         self.cache = self.root / 'index.json'
         self.thread = threading.Thread(target=self.run, daemon=True, name='delivery-index')
@@ -28,11 +34,14 @@ class DeliveryIndex:
         with self.lock:
             entry = self.records.setdefault(sid, {'static': {}, 'probes': {}})
             if record.get('method') == 'static_inference':
-                if record.get('ts', 0) >= entry['static'].get('ts', 0):
+                if record.get('ts', 0) >= entry['static'].get('ts', 0) and entry['static'] != record:
                     entry['static'] = record
+                    self.dirty = True
             elif record.get('method') == 'probe_echo':
                 key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
-                entry['probes'][key] = record
+                if key not in entry['probes']:
+                    entry['probes'][key] = record
+                    self.dirty = True
 
     def get(self, sid):
         with self.lock:
@@ -50,20 +59,36 @@ class DeliveryIndex:
                 for probe in entry['probes'].values():
                     self.add(probe)
             self.offsets = data['offsets']
+            with self.lock:
+                self.dirty = False  # what was just read is what the file holds
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self.offsets = {}
 
-    def checkpoint(self):
+    def checkpoint(self, force=False):
+        """Write index.json if anything changed since the last write.
+
+        Returns True when the file was written.
+        """
         # Records and offsets are serialized together, so a resumed reader
         # cannot skip archive records absent from its saved index.
         with self.lock:
+            if not (self.dirty or force):
+                return False
             body = json.dumps({'version': 1, 'records': self.records, 'offsets': self.offsets})
+            # Cleared with the snapshot rather than after the write, so a
+            # record added while the file is being written leaves it set for
+            # the next pass. A failed write sets it again below.
+            self.dirty = False
         temp = self.cache.with_name(f'.index-{os.getpid()}-{id(self)}.tmp')
         try:
             temp.write_text(body)
             temp.replace(self.cache)
+        except BaseException:
+            self.dirty = True
+            raise
         finally:
             temp.unlink(missing_ok=True)
+        return True
 
     def scan_file(self, path):
         st = path.stat()
@@ -92,6 +117,7 @@ class DeliveryIndex:
                 except (ValueError, UnicodeError):
                     pass
                 self.offsets[path.name] = [st.st_ino, stream.tell()]
+                self.dirty = True
                 budget += len(line)
                 if budget >= 256 * 1024:
                     budget = 0

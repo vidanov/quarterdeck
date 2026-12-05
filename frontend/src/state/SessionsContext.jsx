@@ -28,6 +28,20 @@ const GHOST_WAIT_MS = 30000
 // have failed for this long, so it only appears for a real outage.
 const ERROR_BANNER_DELAY_MS = 8000
 
+// Field-by-field equality of two session entries. Values are JSON from the
+// list endpoint, so a nested array or object (delivery_notes, branch_point)
+// is a fresh one on every poll and is compared by content.
+function sameValue(a, b) {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const ka = Object.keys(a)
+  if (ka.length !== Object.keys(b).length) return false
+  return ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && sameValue(a[k], b[k]))
+}
+
+const sameSession = sameValue
+
 export function SessionsProvider({ children }) {
   const [sessions, setSessions] = useState([])
   const [error, setError] = useState(null)
@@ -126,15 +140,20 @@ export function SessionsProvider({ children }) {
         const visibleGhosts = activeGhosts.filter(g => g._optimistic ||
           (g._spawnNonce && !listed(g) &&
             Date.now() - new Date(g.updated_at).getTime() < GHOST_WAIT_MS))
-        const next = [...visibleGhosts, ...merged]
-        // Bail out: if the session list hasn't materially changed, keep the
-        // same array reference to prevent downstream re-renders (DetailPanel
-        // depends on session identity via props).
-        if (next.length === prev.length && next.every((s, i) => {
-          const p = prev[i]
-          return p && s.id === p.id && s.status === p.status && s.control === p.control
-            && s.title === p.title && s.updated_at === p.updated_at
-        })) return prev
+        // Keep the previous object for every session whose fields are all
+        // unchanged, and the previous array when every entry is kept, so
+        // DetailPanel and the cards keep stable identities and skip renders.
+        // The old test compared only id, status, control, title and
+        // updated_at, so a poll that changed nothing else was thrown away:
+        // a session going stalled, a new summary, context_pct, gated,
+        // sq_depth, last_message or jsonl_mtime waited for one of those five
+        // to move, and a lone stall moves none of them.
+        const prevById = new Map(prev.map(p => [p.id, p]))
+        const next = [...visibleGhosts, ...merged].map(s => {
+          const p = prevById.get(s.id)
+          return p && sameSession(p, s) ? p : s
+        })
+        if (next.length === prev.length && next.every((s, i) => s === prev[i])) return prev
         return next
       })
       failingSince.current = 0
