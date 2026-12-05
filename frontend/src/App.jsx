@@ -11,15 +11,15 @@ export class AppErrorBoundary extends React.Component {
     if (this.state.error) {
       return (
         <div style={{display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',height:'100vh',gap:16,padding:32,fontFamily:'system-ui,sans-serif'}}>
-          <div style={{fontSize:18,fontWeight:600,color:'#1e293b'}}>⚠ Something went wrong</div>
-          <div style={{fontSize:12,color:'#94a3b8',fontFamily:'monospace',maxWidth:400,wordBreak:'break-all',textAlign:'center'}}>
+          <div style={{fontSize: 'var(--fs-title)',fontWeight:600,color:'#1e293b'}}>⚠ Something went wrong</div>
+          <div style={{fontSize: 'var(--fs-meta)',color:'#94a3b8',fontFamily:'monospace',maxWidth:400,wordBreak:'break-all',textAlign:'center'}}>
             {String(this.state.error?.message || this.state.error)}
           </div>
-          <button style={{padding:'8px 20px',border:'1px solid #d1d5db',borderRadius:6,background:'#fff',cursor:'pointer',fontSize:13}}
+          <button style={{padding:'8px 20px',border:'1px solid #d1d5db',borderRadius:6,background:'#fff',cursor:'pointer',fontSize: 'var(--fs-small)'}}
                   onClick={() => this.setState({ error: null })}>
             ↺ Reload view
           </button>
-          <button style={{padding:'6px 14px',border:'none',background:'none',cursor:'pointer',fontSize:12,color:'#94a3b8'}}
+          <button style={{padding:'6px 14px',border:'none',background:'none',cursor:'pointer',fontSize: 'var(--fs-meta)',color:'#94a3b8'}}
                   onClick={() => window.location.reload()}>
             Full page reload
           </button>

@@ -44,7 +44,19 @@ Older names (`--gray-bg`, `--accent-bg`, `--yellow-bg`, `--red-bg`, `--on-accent
 
 - UI: system sans (`--font-ui`, SF Pro on macOS). One family for labels, body and data.
 - Code, paths, tool names: `--font-mono` (SF Mono). Session names, card titles included, use the UI sans.
-- Sizes: body 15px, sidebar rows and nav 14.5px, group headings 12.5px, meta 12-12.5px, session title 15.5px, Settings heading 22px. Chat text follows the user's S/M/L/XL setting (14/16/17.5/19px) through `--chat-font-size`.
+- Sizes come from six steps in `App.css`. Use the token, never a px value; `frontend/src/state/typescale.test.js` fails on a stray size.
+
+  | Token | Desk | Phone (≤768px) | Use |
+  |---|---|---|---|
+  | `--fs-meta` | 12 | 13 | timestamps, counts, badges, tool lines |
+  | `--fs-small` | 13 | 14 | secondary text, buttons, group heads |
+  | `--fs-ui` | 14 | 15 | sidebar rows, controls, inputs |
+  | `--fs-body` | 15 | 16 | body, session title |
+  | `--fs-title` | 18 | 18 | wall tile names, panel titles |
+  | `--fs-heading` | 22 | 22 | Settings heading, stat numbers |
+
+- Outside the steps: chat text follows the user's S/M/L/XL setting (14/16/17.5/19px) through `--chat-font-size`, and markdown inside it uses em. Glyph-only marks (status dots, empty-state icons) keep their size. Phone text fields are 16px, because iOS zooms on focus of anything smaller. The terminal (xterm) keeps 13px.
+- Where 30 chart labels no longer fit at 12px, they show on hover instead of shrinking.
 
 ## Shape and depth
 

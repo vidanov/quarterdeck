@@ -1081,7 +1081,7 @@ function DiskCleanup() {
             </span>
           </p>
 
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--fs-meta)' }}>
             <tbody>
               {rows.map(({ label, key }) => {
                 const entry = sizes[key]
@@ -1117,7 +1117,7 @@ function DiskCleanup() {
         <div style={{ marginTop: 16 }}>
           <p className="cleanup-hint">
             <strong>kiro-crew bundles (kas)</strong> — {kasVersions.length} version{kasVersions.length === 1 ? '' : 's'} installed,
-            current: <code style={{ fontSize: 11 }}>{kasVersions[kasVersions.length - 1]?.version}</code>
+            current: <code style={{ fontSize: 'var(--fs-meta)' }}>{kasVersions[kasVersions.length - 1]?.version}</code>
           </p>
           {oldKas.length > 0 && (
             <>
@@ -1159,7 +1159,7 @@ function DiskCleanup() {
                     <span className="settings-detail">{snap.date}</span>
                     <button
                       className="launcher-cancel"
-                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      style={{ padding: '2px 8px', fontSize: 'var(--fs-meta)' }}
                       disabled={busy}
                       onClick={() => deleteSnapshots([snap.date], `snapshot ${snap.date}`)}
                     >
@@ -2035,7 +2035,7 @@ function ScriptsSettings() {
                   <span className="script-import-cmd">{imp.command}</span>
                   <button
                     className="settings-btn settings-btn-primary"
-                    style={{ padding: '2px 10px', fontSize: 11 }}
+                    style={{ padding: '2px 10px', fontSize: 'var(--fs-meta)' }}
                     onClick={() => handleImport(imp)}
                     disabled={importing === imp.name}
                   >{importing === imp.name ? '…' : '+ Add'}</button>
@@ -2092,7 +2092,7 @@ function ScriptsSettings() {
                 value={command}
                 onChange={e => setCommand(e.target.value)}
                 onKeyDown={handleKeyDown}
-                style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }}
+                style={{ flex: 1, fontFamily: 'monospace', fontSize: 'var(--fs-meta)' }}
               />
             </div>
             <div className="script-add-row" style={{ marginTop: 4 }}>

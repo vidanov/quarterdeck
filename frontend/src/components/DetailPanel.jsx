@@ -2638,6 +2638,13 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                     onClick={() => setOverflowOpen(v => !v)}><IconMore /></button>
             {overflowOpen && (
               <div className="detail-overflow-menu" role="menu" onClick={() => setOverflowOpen(false)}>
+                {/* On the phone the star lives here, so the title keeps its room. */}
+                {onToggleFavourite && (
+                  <button className="detail-overflow-item detail-overflow-fav" role="menuitem"
+                          onClick={() => onToggleFavourite(session)}>
+                    {(favourites || []).some(f => f.id === session.id) ? '★ Remove from favourites' : '☆ Add to favourites'}
+                  </button>
+                )}
                 {/* Single-glyph actions moved here from the toolbar */}
                 <button className="detail-overflow-item" role="menuitem"
                         title="Log a correction — agent did something wrong"
