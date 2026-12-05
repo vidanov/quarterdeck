@@ -1,5 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import * as settingsApi from '../api/settings'
+import { useToast } from '../state/ToastContext'
+import { failText } from '../state/failure'
 
 const base = (p) => (p || '').replace(/\/+$/, '').split('/').pop() || '/'
 
@@ -23,6 +25,7 @@ export function useFolderModel(cwd) {
 export function FolderModelChip({ cwd, models = [], efforts = [], open, onToggle }) {
   const [match, reload] = useFolderModel(cwd)
   const [saving, setSaving] = useState(false)
+  const notify = useToast()
   const rule = match.rule || {}
   const inherited = match.folder && match.folder.replace(/\/+$/, '') !== (cwd || '').replace(/\/+$/, '')
   const label = rule.model || 'Default model'
@@ -30,8 +33,8 @@ export function FolderModelChip({ cwd, models = [], efforts = [], open, onToggle
   const save = (model, effort) => {
     setSaving(true)
     settingsApi.setFolderModel(cwd, model, effort)
-      .then(() => reload())
-      .catch(() => {})
+      .then(d => { if (d?.error) notify(failText('Folder model', d.error), 'error'); reload() })
+      .catch(err => notify(failText('Folder model', err), 'error'))
       .finally(() => setSaving(false))
   }
 

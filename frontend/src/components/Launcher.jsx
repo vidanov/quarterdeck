@@ -8,6 +8,8 @@ import { useSessions } from '../state/SessionsContext'
 import { timeAgo, showPath, STATUS_CONFIG } from '../utils'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import { PasteAttachments } from './PasteAttachments'
+import LoadError from './LoadError'
+import { failText } from '../state/failure'
 import { IconSend, IconClock } from './Icons'
 import { FolderModelChip, useFolderModel } from './FolderModel'
 
@@ -849,6 +851,7 @@ function AttentionBar({ sessions, selectedId, onPick }) {
 }
 
 function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenSession, onResumeSession }) {
+  const notify = useToast()
   const [task, setTask] = useState('')
   const [cwd, setCwd] = useState(initialCwd || '')
   const [recentOpen, setRecentOpen] = useState(false)
@@ -867,6 +870,7 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
   // Template picker
   const [showTemplatePicker, setShowTemplatePicker] = useState(false)
   const [templates, setTemplates] = useState(null) // null = not loaded yet
+  const [templatesErr, setTemplatesErr] = useState(false)
   const [selectedTemplate, setSelectedTemplate] = useState(null)
   const [templateVars, setTemplateVars] = useState({})
   const [templateTask, setTemplateTask] = useState('')  // for snapshot templates with no built-in task
@@ -919,12 +923,17 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
   const pickFolder = () => {
     settingsApi.pickFolder()
       .then(data => { if (data.path) setCwd(data.path) })
+      .catch(err => notify(failText('Folder picker', err), 'error'))
   }
 
+  const loadTemplates = () => {
+    setTemplatesErr(false)
+    api.listTemplates()
+      .then(d => setTemplates(d.templates || []))
+      .catch(() => { setTemplates(null); setTemplatesErr(true) })
+  }
   const openTemplatePicker = () => {
-    if (!showTemplatePicker) {
-      api.listTemplates().then(d => setTemplates(d.templates || [])).catch(() => setTemplates([]))
-    }
+    if (!showTemplatePicker) loadTemplates()
     setShowTemplatePicker(v => !v)
     setSelectedTemplate(null)
     setTemplateVars({})
@@ -1094,7 +1103,8 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
       )}
       {showTemplatePicker && (
         <div className="template-picker">
-          {templates === null && <p className="template-picker-hint">Loading templates…</p>}
+          {templatesErr && <LoadError what="templates" onRetry={loadTemplates} />}
+          {templates === null && !templatesErr && <p className="template-picker-hint">Loading templates…</p>}
           {templates !== null && templates.length === 0 && (
             <p className="template-picker-hint">
               No templates yet — open a session transcript and click 📋 on a user turn.

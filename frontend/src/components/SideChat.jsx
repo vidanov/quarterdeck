@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useImperativeHandle, forwardRef } from 'react'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import { PasteAttachments } from './PasteAttachments'
+import { failText } from '../state/failure'
 
 /**
  * SideChat — ask questions about the session without polluting its context.
@@ -115,7 +116,14 @@ const SideChat = forwardRef(function SideChat({ sessionId, notify, respond, runC
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
-    }).catch(() => {})
+    }).then(r => {
+      if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+    }).catch(err => {
+      // Nothing is coming back, so stop the thinking line and give the text back.
+      setThinking(false)
+      setDraft(typedText)
+      notify?.(failText('Side chat', err), 'error')
+    })
   }
 
   // The toggle button — rendered inline where the caller wants it

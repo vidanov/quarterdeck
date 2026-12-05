@@ -39,6 +39,7 @@ from . import remote_usage
 from . import workspace
 from .cache import LruCache, cached_json, metadata_json
 from .logs import rotate_if_big
+from .tool_summary import TOOL_SUMMARY_MAX, tool_summary as _tool_summary
 from .config import (
     AGENTS_DIR, BUILTIN_AGENTS, CAPTURE_LINES, DEFAULT_AGENT_KEY, CORRECTIONS_DIR, DELIVERY_DIR, EFFORTS,
     GATES_DIR, HIDDEN_CWD_PREFIXES, is_hidden_session, KIRO_CLI_SETTINGS, MAX_CAPTURE_LINES, OWNERS_DIR, PORT, QUICK_COMMANDS,
@@ -981,10 +982,10 @@ def _block_text(entry: dict) -> str:
 
 
 def _block_tools(entry: dict) -> list[dict]:
-    """Tool calls an entry asks for: name and id, never the arguments.
+    """Tool calls an entry asks for: id, name and a one-line summary.
 
-    Arguments can be a whole file's contents, and nothing consuming this needs
-    them — the detail panel already renders them from its own pass.
+    Never the arguments: they can be a whole file's contents. The summary is
+    the command, path, pattern or query, capped at TOOL_SUMMARY_MAX.
     """
     tools = []
     for block in _content_blocks(entry):
@@ -993,9 +994,11 @@ def _block_tools(entry: dict) -> list[dict]:
         data = block.get("data")
         if not isinstance(data, dict):
             continue
+        name = data.get("name") or "tool"
         tools.append({
             "id": data.get("toolUseId") or "",
-            "name": data.get("name") or "tool",
+            "name": name,
+            "summary": _tool_summary(name, data.get("input")),
         })
     return tools
 
@@ -2814,17 +2817,7 @@ def get_session_detail(session_id: str):
                         td = block.get("data", {})
                         if isinstance(td, dict):
                             name = td.get("name", "tool")
-                            inp = td.get("input", {})
-                            detail = ""
-                            if isinstance(inp, dict):
-                                if "command" in inp:
-                                    detail = inp["command"][:120]
-                                elif "path" in inp:
-                                    detail = inp["path"]
-                                elif "query" in inp:
-                                    detail = inp["query"][:80]
-                                elif "pattern" in inp:
-                                    detail = inp["pattern"][:80]
+                            detail = _tool_summary(name, td.get("input"))
                             output.append({"type": "tool", "text": name, "detail": detail})
                 if msg_text:
                     last_output = msg_text.strip()

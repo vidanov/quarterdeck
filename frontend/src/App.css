@@ -7431,20 +7431,6 @@ body.resizing .detail-resize::after { background: var(--accent); }
 }
 .chat-tools-summary::-webkit-details-marker { display: none; }
 .chat-tools-summary:hover { color: var(--text); }
-.chat-tools-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 6px 0 2px;
-}
-.chat-tool-chip {
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 10px;
-  background: var(--bg2);
-  border: 1px solid var(--border);
-  color: var(--text-dim);
-}
 /* Spinner */
 .chat-spinner {
   display: inline-block;

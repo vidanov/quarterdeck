@@ -1,4 +1,6 @@
 import React from 'react'
+import { useToast } from '../state/ToastContext'
+import { failText } from '../state/failure'
 
 // Extensions worth linking — common output files from kiro-cli sessions
 const FILE_EXTS = /\.(md|txt|json|yaml|yml|py|js|jsx|ts|tsx|sh|toml|csv|html|xml|log|pdf|docx|xlsx|png|jpg|jpeg|gif|svg|webp|heic|heif|mp4|mov|zip|tar|gz)$/i
@@ -30,23 +32,30 @@ function isFilesystemPath(path) {
   return segments.some(s => FS_SEGMENT_RE.test(s)) || path.startsWith('~/')
 }
 
-function revealFile(path) {
+function revealFile(path, notify) {
   // Normalize bare paths like "Users/foo/..." → "/Users/foo/..."
   const normalized = path.startsWith('/') || path.startsWith('~') ? path : '/' + path
   fetch('/api/files/reveal', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: normalized }),
-  }).catch(() => {})
+  }).then(async r => {
+    let body = null
+    try { body = await r.json() } catch { /* not JSON */ }
+    if (!r.ok || body?.error) {
+      throw Object.assign(new Error(body?.error || body?.detail || `HTTP ${r.status}`), { status: r.status || 500 })
+    }
+  }).catch(err => notify(failText('Reveal in Finder', err), 'error'))
 }
 
 function FileChip({ path, label }) {
+  const notify = useToast()
   const name = label || path.split('/').pop()
   return (
     <button
       className="md-file-chip"
       title={`Reveal in Finder: ${path}`}
-      onClick={() => revealFile(path)}
+      onClick={() => revealFile(path, notify)}
     >
       📄 {name}
     </button>

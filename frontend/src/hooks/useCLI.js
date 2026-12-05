@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import * as cliApi from '../api/cli'
+import { failText } from '../state/failure'
 
 /**
  * useCLI — manages CLI pane binding state for a session.
@@ -49,27 +50,29 @@ export function useCLI(sessionId, notify) {
         } else {
           cliApi.listCLI()
             .then(r => { setCliInstances(r.instances || []); setCliBindOpen(true) })
-            .catch(() => {})
+            .catch(err => notify?.(failText('Listing CLI panes', err), 'error'))
         }
       })
       .catch(() => {
         cliApi.listCLI()
           .then(r => { setCliInstances(r.instances || []); setCliBindOpen(true) })
-          .catch(() => {})
+          .catch(err => notify?.(failText('Listing CLI panes', err), 'error'))
       })
   }
 
   const bindCli = (tmuxSession) => {
     cliApi.bindCLI(sessionId, tmuxSession)
       .then(d => {
-        if (d.ok) { setCliBindOpen(false); cliApi.getCLIStatus(sessionId).then(setCliStatus) }
+        if (d.ok) { setCliBindOpen(false); cliApi.getCLIStatus(sessionId).then(setCliStatus).catch(() => {}) }
         else notify(d.error || 'Bind failed', 'error')
       })
+      .catch(err => notify?.(failText('Bind', err), 'error'))
   }
 
   const unbindCli = () => {
     cliApi.unbindCLI(sessionId)
       .then(() => { setCliStatus({ bound: false, status: 'unbound' }); setCLISendMode(false) })
+      .catch(err => notify?.(failText('Unbind', err), 'error'))
   }
 
   return {

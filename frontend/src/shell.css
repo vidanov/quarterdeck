@@ -395,13 +395,57 @@ body { color: var(--text); font-size: 15px; -webkit-font-smoothing: antialiased;
   border-radius: 8px;
 }
 .chat-tools-summary:hover { background: var(--hover); color: var(--text-strong); }
-.chat-tool-chip {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  border-radius: 6px;
-  background: var(--gray-bg);
-  border: none;
+/* A read that failed where its result should be: say so, offer Retry. */
+.load-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--red);
+  border-radius: var(--radius-md);
+  background: var(--red-bg);
   color: var(--text);
+  font-size: 13px;
+}
+.load-error-retry {
+  font: inherit;
+  padding: 4px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-strong);
+  cursor: pointer;
+}
+.load-error-retry:hover { background: var(--hover); }
+
+/* One line per tool call: the name, then what it acted on. */
+.chat-tools-list {
+  list-style: none;
+  margin: 6px 0 2px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.chat-tool-line {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.chat-tool-name { flex: 0 0 auto; color: var(--text); }
+.chat-tool-summary {
+  min-width: 0;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chat-steering-summary, .chat-doc-summary { border-radius: 8px; background: none; }
 .chat-ts, .chat-meta-user { color: var(--text-dim); }
