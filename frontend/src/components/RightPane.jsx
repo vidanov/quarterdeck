@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as wsApi from '../api/workspace'
 import * as profilesApi from '../api/profiles'
+import { usePageVisible } from '../hooks/usePageVisible'
 import { copyText, timeAgo } from '../utils'
 import {
   IconInfo, IconFolder, IconTerminal, IconClose, IconBranch, IconUser, IconCpu,
@@ -54,19 +55,21 @@ function InfoView({ session, onCompact, notify }) {
   const [ws, setWs] = useState(null)
   const [profile, setProfile] = useState(null)
   const sid = session?.id
+  const pageVisible = usePageVisible()
 
+  useEffect(() => { setWs(null) }, [sid])
   useEffect(() => {
-    if (!sid) return
+    // Paused while the window is hidden; loads once when it shows again.
+    if (!sid || !pageVisible) return
     let alive = true
     const load = () => wsApi.getWorkspace(sid)
       .then(d => { if (alive) setWs(d) })
       .catch(() => { if (alive) setWs({ error: 'unreachable' }) })
-    setWs(null)
     load()
     // Branch and changed-file count move while an agent works.
     const iv = setInterval(load, 30000)
     return () => { alive = false; clearInterval(iv) }
-  }, [sid])
+  }, [sid, pageVisible])
 
   useEffect(() => {
     let alive = true

@@ -10,14 +10,17 @@ import './shell.css'
 
 // Dev mode token bootstrap.
 // In the packaged app, app.py patches window.fetch to inject X-Local-Token.
-// In Vite dev mode (localhost:5173 → backend :19419), there's no pywebview,
-// so we fetch the token from the dev-only endpoint and patch fetch ourselves.
-// This is a no-op in the installed app (the endpoint returns 404 when not DEV).
+// In Vite dev mode there's no pywebview, so we fetch the token from the
+// dev-only endpoint and patch fetch ourselves. This is a no-op in the
+// installed app (the endpoint returns 404 when not DEV).
+// The request goes to the page's own origin: Vite proxies /api to whichever
+// backend port it was started for (DECK_PORT), and a dev backend serving /app/
+// answers it directly. A fixed 127.0.0.1:19419 failed with CORS on any other
+// port.
 async function bootstrapDevToken() {
   if (window._qdLocalToken) return // already injected (packaged app)
   try {
-    const backendBase = import.meta.env.DEV ? 'http://127.0.0.1:19419' : ''
-    const r = await fetch(`${backendBase}/api/dev/token`)
+    const r = await fetch('/api/dev/token')
     if (!r.ok) return
     const { token } = await r.json()
     if (!token) return

@@ -59,6 +59,7 @@ import { QuickCreate, CommandBar, PaletteBar, NewSessionLauncher, OrganizePanel 
 import Markdown from './components/Markdown'
 import { PasteAttachments, PasteTileCompact } from './components/PasteAttachments'
 import { useProfiles } from './hooks/useProfiles'
+import { usePageVisible } from './hooks/usePageVisible'
 import { usePasteAttachments } from './hooks/usePasteAttachments'
 import { timeAgo, showPath, STATUS_CONFIG, CONTROL_NAMES, isBlocked, matchesStatusFilter, loadHistoryFromPrefs } from './utils'
 
@@ -957,18 +958,21 @@ export default function App() {
   }, [])
   // Build freshness — poll every 30s so a STALE BUILD banner appears when
   // source has changed without a rebuild. Prevents false "done" claims.
+  // Paused while the window is hidden; it checks once when it shows again.
+  const pageVisible = usePageVisible()
   const [buildHealth, setBuildHealth] = useState(null)
   const [dismissedBuildHash, setDismissedBuildHash] = useState(null)
   const [rebuilding, setRebuilding] = useState(false)
   const [rebuildLog, setRebuildLog] = useState([])
   const [rebuildDone, setRebuildDone] = useState(false)
   useEffect(() => {
+    if (!pageVisible) return
     const check = () => fetch('/api/health/build')
       .then(r => r.json()).then(setBuildHealth).catch(() => {})
     check()
     const t = setInterval(check, 30000)
     return () => clearInterval(t)
-  }, [])
+  }, [pageVisible])
   // Load favourites on mount
   useEffect(() => {
     collectionsApi.getFavourites().then(d => setFavourites(d.favourites || [])).catch(() => {})
@@ -1899,6 +1903,10 @@ export default function App() {
   // again, not just on change. The backend dedupes against the last applied
   // label (_set_badge_native), so re-posting an unchanged count is a no-op there
   // and costs nothing.
+  //
+  // While the window is hidden the heartbeat stops. The session list and
+  // approvals keep their slow hidden poll, so a change in the count still
+  // re-runs this effect and is pushed at once; showing the window pushes again.
   useEffect(() => {
     const count = badgeCount
     const push = () => fetch('/api/badge', {
@@ -1906,14 +1914,10 @@ export default function App() {
       body: JSON.stringify({ count }),
     }).catch(() => {})
     push()
-    const onVisible = () => { if (!document.hidden) push() }
-    document.addEventListener('visibilitychange', onVisible)
+    if (!pageVisible) return
     const beat = setInterval(push, 5000)
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible)
-      clearInterval(beat)
-    }
-  }, [badgeCount])
+    return () => clearInterval(beat)
+  }, [badgeCount, pageVisible])
 
   // Back / forward, as in a browser or the Claude app. A step is a place:
   // a view, or a session open in it. Ghost and pending ids of a chat still
