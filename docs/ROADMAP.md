@@ -44,6 +44,21 @@ log after the new app started: 0 stalls, 0 server errors, 1 request over 2 s.
       requests drop from about 600 a day to under 20, stall dumps from about
       10 a day to near 0. Count both in `runtime.log` for the two days since
       the 2026-12-05 restart, and reopen this section if either misses.
+      Baseline: 659 to 766 slow requests on full days before the fix. From
+      the 06:47 restart to 13:34 on 2026-12-05: 4 slow requests (three
+      `/api/usage` at 5 to 7.6 s, one `/api/sessions` at 8.8 s).
+- [ ] **First launch after a rebuild can still freeze.** On 2026-12-05 the
+      1a2a7df build froze on its first launch and the launcher quit with
+      "backend did not come up on port 19418"; the second launch came up in
+      about 1 s. A thread sample showed the screenshots watcher thread blocked
+      in `open()` inside `FSEventStreamCreate` (`watch_all_parents`) while
+      every other thread waited for the GIL. The `os.listdir` guard in
+      `backend/screenshots.py` covers the watched folder only; FSEvents also
+      opens each parent folder, and watchdog's C extension holds the GIL
+      during that call. Fix: open every parent with `os.O_EVTONLY` before
+      `Observer.schedule`, or start the watcher only after the server answers
+      its first request. The launcher should also show an error instead of
+      quitting silently.
 
 ### 1b. Cut steady load
 
