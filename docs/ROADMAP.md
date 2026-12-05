@@ -34,53 +34,16 @@ session scan primitives (about 100 ms per scan with 4 live sessions), and
 Re-measure after each batch: count `HTTP <status> <route> headers=<s>s` lines
 and `backend stalled` lines per day in the same log.
 
-### 1a. Stop the stalls
+### 1a. Stop the stalls: shipped 2026-12-05
 
-Forecast, written before any fix: slow requests drop from about 600 a day to
-under 20, stall dumps from about 10 a day to near 0.
+All eight items are on main (b919e81, 5e20b0d, 2961bf7, 072fd6a); root causes
+are in [CHANGELOG.md](CHANGELOG.md) under 2026-12-04. In the first 5 minutes of
+log after the new app started: 0 stalls, 0 server errors, 1 request over 2 s.
 
-- [ ] **Delivery index: checkpoint only on change.** `DeliveryIndex.run()`
-      rewrites the 4.8 MB `delivery/index.json` every 5 s whether or not
-      anything changed: about 80 GB of SSD writes a day. Set a dirty flag in
-      `add()` and when offsets move; checkpoint only when it is set. The thread
-      was inside `checkpoint()` in 56 of 158 dumps.
-- [ ] **Projects: stop parsing the whole archive in the API process.**
-      `get_projects` runs `json.loads` on every line of every transcript
-      (1.3 GB; one 48 MB line holds the GIL for 700 ms). Measured 20 s warm,
-      logged p50 41 s. Cache per-file counts keyed by mtime and size, skip
-      lines over 1 MB (tool results, as `read_transcript` already does), test
-      for `"Prompt"` or `"AssistantMessage"` before parsing (as
-      `_stats_jsonl_counts` already does), persist the cache under
-      `~/.osa-kiro/`, and serve the last result while one background refresh
-      runs. Replaces the old section 8 note about a 37 s first call.
-- [ ] **One cached JSON reader for hot-path state files.** `_load_settings`
-      (27 call sites, one global lock), `_load_names`, `tmux.load_state`,
-      `read_lock` and `read_metadata` re-read and re-parse on every call. Add a
-      `cached_json(path)` helper that stats the file and reuses the parsed
-      value while mtime and size match. Return a copy: callers mutate the
-      settings dict before saving it.
-- [ ] **Read `tmux.conf` once.** `config.tmux_base_argv` reads and compares
-      the file on every tmux call. Check it once per process.
-- [ ] **Subagent count: glob once per scan.** `_find_subagent_count` globs
-      `*.lock` across the 10,967-entry sessions folder for every managed
-      session on every scan, and its descendant walk rescans the whole process
-      table per visited pid. Glob once, build a ppid-to-children map once, pass
-      both down.
-- [ ] **Screenshot scan: rescan on change only.** `_scan_recent_files` stats
-      all 4,183 files in the watched folder every 5 s; it was on CPU in 51 of
-      158 dumps. Rescan when the folder mtime changes, or feed the list from
-      the fsevents watcher that already runs.
-- [ ] **Pane errors: serve the last capture.** 144 `/pane`, 94
-      `/sessions/{id}` and 75 `/live` responses were 500 from a tmux timeout.
-      Return the last good capture with a `stale` flag, as
-      `list_tmux_sessions` already does for its own timeout.
-- [ ] **Session list drops field changes (suspected, not reproduced).**
-      `SessionsContext.refresh` keeps the previous array when id, status,
-      control, title and `updated_at` match. Changes to `stalled`, `summary`,
-      `context_pct`, `gated`, `sq_depth` and `last_message` are then dropped
-      until one of those five moves. A lone stalled session moves none of
-      them, so its badge may never appear. Reproduce first; then compare per
-      session and reuse the unchanged objects.
+- [ ] **Check the forecast on 2026-12-07.** Written before the fix: slow
+      requests drop from about 600 a day to under 20, stall dumps from about
+      10 a day to near 0. Count both in `runtime.log` for the two days since
+      the 2026-12-05 restart, and reopen this section if either misses.
 
 ### 1b. Cut steady load
 
