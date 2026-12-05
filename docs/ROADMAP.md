@@ -32,7 +32,11 @@ session scan primitives (about 100 ms per scan with 4 live sessions), and
 `read_transcript` on live sessions (0.2 to 8 ms).
 
 Re-measure after each batch: count `HTTP <status> <route> headers=<s>s` lines
-and `backend stalled` lines per day in the same log.
+and `backend stalled` lines per day in the same log. For steady load in dev,
+`scripts/perf/`: `dev-measure.sh` runs start.sh with every tmux call and
+request timestamped, `probe.py` holds the page in a real WKWebView (visible or
+minimised), `count.py` gives requests and tmux forks a second, and
+`gilbench.py` the GIL waits a scan causes.
 
 ### 1a. Stop the stalls: shipped 2026-12-05
 
@@ -58,28 +62,38 @@ log after the new app started: 0 stalls, 0 server errors, 1 request over 2 s.
 
 ### 1b. Cut steady load
 
-Four of six items shipped 2026-12-05 (merge f7bc694; CHANGELOG 2026-12-05),
-and later that day the badge heartbeat, build-health and workspace polls
-paused while hidden and the dev token followed the page's origin:
-polls pause while the window is hidden, one pane capture per session per tick,
-gzip and immutable caching for hashed assets, and Settings, Collections, Stats
-credits and the xterm shell loaded on demand. Measured in dev: 4.62 to 0.40
-requests a second with the window minimised, 6.2 to 3.6 tmux forks a second
-per working session, first load 1.05 MB to 173 KB.
+Shipped 2026-12-05 (CHANGELOG 2026-12-05): polls pause while the window is
+hidden, one pane capture per session per tick, gzip and immutable caching for
+hashed assets, Settings, Collections, Stats credits and the xterm shell loaded
+on demand (merge f7bc694); the badge heartbeat, build-health and workspace
+polls paused while hidden; then the session list, approvals and Dock badge
+pushed over one event stream (`/api/events`), and the search refresh, projects
+scan and delivery index moved to a nice 10 worker process. Measured in dev:
+4.62 to 0.40 requests a second minimised after the first batch, 0.20 to 0 after
+the stream (tmux forks 0.40 to 0.13 a second, no working session); 6.2 to 3.6
+tmux forks a second per working session; first load 1.05 MB to 173 KB; worst
+GIL wait during a full search index rebuild 459 ms to 5 ms.
 
-- [ ] **Push instead of poll.** One SSE stream (`/api/events`) for the
-      session list, approvals and the open session's pane, replacing the
-      per-view timers. Same work as 19b.
-- [ ] **Heavy scans in a worker process.** Projects, stats, usage, the archive
-      warm-up and the search index run on threads inside the API process and
-      compete for its GIL. Move them to one low-priority subprocess that
-      writes results under `~/.osa-kiro/state/` (19b's collector/display
-      split).
-- [ ] **Measure a long hide in WKWebView.** WebKit may throttle a page hidden
-      for longer than the 60 s measured, which would delay the Dock badge by
-      the same amount: the session list and approvals poll every 10 s while
-      hidden, and the badge follows them. Minimise the app for 10 minutes and
-      count `/api/sessions` requests in the access log.
+- [ ] **Visible window numbers for the stream.** Not measured in WKWebView:
+      the screen was locked for the run, which makes every window hidden.
+      Forecast: visible grid 0.55 to about 0.08 requests a second (profiles
+      and build health left). The browser pane showed no list, approvals or
+      badge request in 30 s with the stream live. Run `scripts/perf/probe.py`
+      in `vis` mode on an unlocked screen.
+- [ ] **Push the open session over the stream.** The detail panel still polls
+      the open session's pane, transcript, live text, detail and CLI status:
+      1.80 requests a second with one session open, against 0.55 on the grid.
+      Add per-session topics to `/api/events`. Same work as 19b.
+- [ ] **Stats, usage and the archive warm-up in the worker.** They still run
+      on server threads (`_warm_archive_index`, `get_stats`, `get_usage`).
+      Measure their GIL waits with `scripts/perf/gilbench.py` first, then move
+      the ones that wait over 50 ms as jobs in `backend/scan_worker.py`.
+- [ ] **Measure a long hide in WKWebView.** A window that is never shown stops
+      the page's timers soon after load (0 requests in 60 s, measured
+      2026-12-05), and a long minimise may do the same. The Dock badge is
+      computed by the page from the pushed list, so it would freeze with it.
+      Minimise the app for 10 minutes, then change a session's state and
+      check the badge; if it froze, compute the badge count in the backend.
 - [ ] **One tmux client instead of a fork per capture.** A persistent
       `tmux -C` control-mode client per server.
 
@@ -467,7 +481,10 @@ Open questions before build:
 - [ ] **Collector/display split convention.** Any live-data widget reads from
       `~/.osa-kiro/state/`. A background collector writes that file.
 - [ ] **File-watching for live updates.** Backend watches own state files, pushes
-      via SSE/WebSocket. Frontend subscribes once.
+      via SSE/WebSocket. Frontend subscribes once. Started in 1b: one stream
+      (`/api/events`, `frontend/src/state/eventStream.js`) carries the list,
+      approvals and the Dock label, and the scan worker writes
+      `~/.osa-kiro/state/projects.json`.
 
 ### 19c. Direct manipulation
 
