@@ -47,38 +47,30 @@ log after the new app started: 0 stalls, 0 server errors, 1 request over 2 s.
 
 ### 1b. Cut steady load
 
-One open working session makes about 7 requests a second: pane every 400 ms,
-transcript every 500 ms, live text every 700 ms, plus detail, list, approvals,
-screenshots, CLI status and badge.
+Four of six items shipped 2026-12-05 (merge f7bc694; CHANGELOG 2026-12-05):
+polls pause while the window is hidden, one pane capture per session per tick,
+gzip and immutable caching for hashed assets, and Settings, Collections, Stats
+credits and the xterm shell loaded on demand. Measured in dev: 4.62 to 0.40
+requests a second with the window minimised, 6.2 to 3.6 tmux forks a second
+per working session, first load 1.05 MB to 173 KB.
 
-- [ ] **Slow down while the window is hidden.** No poll checks
-      `document.hidden`. Stop pane, transcript, live, screenshot and usage
-      polls while hidden; slow the session list and approvals to 10 s, since
-      the dock badge depends on them; refresh once on `visibilitychange`. Stop
-      the 2.5 s background scan when no client has polled for 30 s.
-- [ ] **One pane capture per session per tick.** The 0.4 s capture cache
-      misses when callers ask for different line counts (the scan asks 30,
-      `/pane` asks `max(rows × 6, PANE_SCROLLBACK)`), so one tick forks tmux
-      more than once per session. Capture the largest size once and slice.
-      Later: one persistent `tmux -C` control-mode client instead of a fork
-      per capture.
 - [ ] **Push instead of poll.** One SSE stream (`/api/events`) for the
       session list, approvals and the open session's pane, replacing the
-      per-view timers. Same work as 19b; do it after the two items above.
+      per-view timers. Same work as 19b.
 - [ ] **Heavy scans in a worker process.** Projects, stats, usage, the archive
       warm-up and the search index run on threads inside the API process and
       compete for its GIL. Move them to one low-priority subprocess that
       writes results under `~/.osa-kiro/state/` (19b's collector/display
       split).
-- [ ] **Compress and cache the frontend.** `/app/*` serves 798 KB of JS and
-      167 KB of CSS uncompressed with `no-store`; gzip makes them 222 KB and
-      29 KB. Add Starlette's `GZipMiddleware` (no new dependency), excluding
-      the SSE and PTY routes. Give hashed `assets/` files an immutable cache
-      header; keep `no-store` on `index.html`. Matters most on the phone over
-      Tailscale.
-- [ ] **Load rare views on demand.** `React.lazy` for Settings (2,909 lines),
-      Collections, Stats and the xterm shell (280 KB). Cuts first-load parse
-      time on the phone.
+- [ ] **Three polls still run while hidden.** The badge re-send every 5 s, the
+      build-health check and the right-pane workspace poll. WebKit may also
+      throttle a page hidden for longer than the 60 s measured, which would
+      delay the dock badge by the same amount: measure a longer hide.
+- [ ] **Dev token port is hard-coded.** `frontend/src/main.jsx` calls
+      `127.0.0.1:19419/api/dev/token`, so dev on any other port gets no token.
+      Use the page's own origin, which Vite proxies.
+- [ ] **One tmux client instead of a fork per capture.** A persistent
+      `tmux -C` control-mode client per server.
 
 ### 1c. Later
 
@@ -101,25 +93,17 @@ No live session was clicked through.
 
 ### 2a. First
 
-- [ ] **One word per session state.** A finished session reads "Done" in the
-      detail pill, "Finished" in the sidebar and "Review" in the grid. The
-      filters read "Managed / Foreign / Crew". Pick one term per state and
-      plain filter labels, for example "Started here" and "Started elsewhere".
-- [ ] **Show what a tool call did.** Expanding "2 tool calls: grep, read"
-      lists only names, because `_block_tools` strips the arguments. Return a
-      short summary per call (command, path or pattern, capped at 120
-      characters, as `get_session_detail` already builds) and render one line
-      per call.
-- [ ] **Report failures.** 119 of 253 `.catch` handlers in the frontend are
-      empty, so a failed action looks like nothing happened. Mutations report
-      to a toast; reads show an inline retry.
-- [ ] **Phone parity.** 30 `display: none` rules sit under the mobile
-      breakpoints; Queue and the Managed filter (Pending UX below) are two of
-      them. Audit the other 28. Remove `maximum-scale=1.0` from `index.html`:
-      it blocks pinch zoom.
-- [ ] **Readable type.** 11 px is used 200 times and 10 px 38 times, down to
-      7 px; 25 distinct sizes in all. Set a 12 px floor (13 px on the phone)
-      and a six-step scale.
+Shipped 2026-12-05 (merge ab99231; CHANGELOG 2026-12-05): one word per state
+(Done, Blocked, Started here, Started elsewhere, Crew), one-line tool-call
+summaries, failures reported in toasts with inline retry for empty views,
+phone parity with pinch zoom back, and a six-step type scale with a 12 px
+floor (13 px on the phone). Left over:
+
+- [ ] **Settings toggles hide a failed read.** When reading settings fails at
+      startup, some toggles show their defaults instead of an error.
+- [ ] **Phone: new-session prompt clipped.** The prompt text is cut off, and
+      the model name in the message box shows as "cla…".
+- [ ] **Em dashes in Settings text.** Replace with plain punctuation.
 
 ### 2b. Next
 
