@@ -6,6 +6,41 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-05
 
+### Cut steady load (roadmap 1b, first four items)
+
+**Why**: after 1a the backend no longer stalled, but one open working session still cost about 7.8 requests a second (measured: pane 2.5/s, transcript 2/s, live text 1.4/s, then detail, list, badge, screenshots, CLI status, approvals), and nothing slowed down when the window was hidden. Each `/pane` and `/live` request and each scan forked tmux on its own. The phone loaded 1 MB of uncompressed JS and CSS on every visit.
+
+**Hidden window** (`frontend/src/hooks/usePageVisible.js` and the polls): no poll read `document.hidden`. A probe window on the app's pywebview 5.3.2 showed WKWebView sets `document.hidden` and fires `visibilitychange` on minimise, on full cover by another window and on hide; WebKit only throttles hidden timers, to about one tick a second each. While hidden, the pane, transcript, live text, screenshot, CLI status, side chat, shell pane and credits polls stop and session detail skips its ticks. The session list and approvals poll every 10 s, because the Dock badge is computed from them. Profiles (30 s) and credits (5 min) reload on show only when due; every other poll fetches once on show. With auto-approve on, the pane poll goes on every 2 s while hidden: auto-approve answers prompts from that poll only, and a covered window is the usual state while an agent works.
+
+**Idle scan** (`backend/api.py` `_sessions_bg_refresh`): the 2.5 s scan (a tmux capture per managed session, lock-file stats, sweeps) ran for the life of the process. It now waits once no client has read `/api/sessions` for 30 s; the next poll wakes it. Polls still never wait on a scan: the first poll after a pause gets the old snapshot, the next one a fresh list.
+
+**One capture per session per tick** (`backend/tmux_manager.py` `capture`, `pane_geometry`): the 0.4 s cache answered only a caller whose depth it already held. The scan asks 30 lines, `/live` 40 and `/pane` `max(rows × 6, 400)`, so a shallow caller first in a tick forked tmux and the deep one forked again, and `/pane` forked a third time for the window size. Each session now remembers the deepest request of the last 5 s, every capture takes that depth, and shallower callers get the text cut to their depth. Capture and pane size come from one tmux invocation (`capture-pane ; display-message`); the cut equals tmux's own shallower capture byte for byte (checked against a private tmux server in the tests). `resize()` drops the cached capture. The stale-on-timeout answer from 1a is kept.
+
+**gzip and caching** (`backend/api.py` `_WholeBodyGZip`, `serve_frontend`): hashed files under `dist/assets/` go out with `public, max-age=31536000, immutable`; `index.html` and the unhashed icon keep `no-store`, which is still how a rebuild reaches WKWebView, through the new hashed names. `serve_frontend` gzips each file once per build at level 9 in the thread pool (the bundle takes 15 to 23 ms, which on every load would have run on the event loop). API bodies of 1,000 bytes and up are gzipped at level 6 (`/api/sessions` 14 KB to 3 KB in 0.1 ms). Only bodies with a known Content-Length are compressed: Starlette skips `text/event-stream` by itself, but the rebuild and update logs are `text/plain` streams read line by line, and plain `GZipMiddleware` held their first line until the stream ended (shown by a test). The size floor is checked on Content-Length because auth and audit (`BaseHTTPMiddleware`) re-send every body as a stream, which bypassed Starlette's `minimum_size`. WebSockets (PTY) pass through.
+
+**Path traversal** (`serve_frontend`): `/app/..%2F..%2Fbackend%2Fconfig.py` resolved outside `dist` and was returned, and `/app/*` skips the local-token check, so any local process could read any file the user can. With remote autostart on, the Tailscale TCP proxy reaches the backend as loopback too (it is off on this Mac). Only files inside `dist` are served now; anything else gets `index.html`.
+
+**Rare views on demand** (`App.jsx`, `DetailPanel.jsx`, `components/composerChips.js`): Settings, Collections, the Stats credits table and the xterm shell load through `React.lazy` when first opened. The composer-chip definitions moved out of `SettingsPanel.jsx`, which DetailPanel imported and which would have kept Settings in the first chunk.
+
+**Measured** in dev (backend 19429, Vite 5183), one idle managed session shown as running by rewriting its status in the page (no Kiro call), requests counted from the backend access log over 60 s:
+
+| | Before | After |
+|---|---|---|
+| Requests/s, window visible (browser) | 7.78 | 7.22 |
+| Requests/s, real WKWebView window minimised | 4.62 | 0.40 |
+| Same, auto-approve on (30 s) | | 0.80 (pane every ~2.7 s) |
+| tmux forks/s for one working session (harness, private tmux server, real route functions) | 6.20 | 3.60 |
+| First load of `/app/` (bytes on the wire) | 1,051,784 | 172,570 |
+| Repeat load | 1,051,784 | 403 (assets from cache) |
+| `vite build` main JS | 838.34 kB (gzip 234.59) | 453.31 kB (gzip 137.89) |
+| `vite build` main CSS | 214.31 kB (gzip 36.60) | 210.34 kB (gzip 35.01) |
+
+On demand after: XtermPane 287.33 kB JS plus 3.97 kB CSS, SettingsPanel 75.26 kB, CollectionsPanel 18.12 kB, StatsCredits 5.45 kB. While hidden the rest is the badge heartbeat (every 5 s), approvals and the list (10 s) and the build-health check (30 s).
+
+**Tests**: `test_tmux_manager.py` (meta parsing, cut equals tmux's capture on a real private server, one fork for deep then shallow, deep request raises the next shallow capture and expires, `/pane` forks once, resize drops the capture), `test_backend_availability.py` (scan pauses without polls and wakes on one; a poll after a pause answers at once), `test_compression.py` (large JSON gzipped, small not, streams untouched and not held back, SSE route uncompressed, immutable hashed assets, gzip once per build, index never cached, nothing outside `dist`). `test_json_response_paths.py` pinned the `JSONResponse` import to line 20 and now looks for the line. The same five tests fail before and after (two audit hook, three profile preflight).
+
+**Not verified**: the installed app is not rebuilt, so the live numbers above come from dev and a probe WKWebView window, not from `/Applications/Quarterdeck.app`. WebKit may throttle a page hidden for many minutes harder than the 60 s measured; the list and approvals would then poll less often than every 10 s and the Dock badge would lag by as much.
+
 ### Right pane starts closed
 
 **Why**: the right pane (Session info, Files, Shell) saved its open state in `localStorage` (`rpane-open`) and restored it on every mount of `DetailPanel`. After opening it once, every session opened with the pane, including after a reload or app restart.
