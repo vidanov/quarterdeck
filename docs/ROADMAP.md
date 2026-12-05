@@ -122,6 +122,52 @@ floor (13 px on the phone). Left over:
 
 ### 2b. Next
 
+**Credits: a weekly review, not a running meter.** Source: "The meter in the
+head" (https://labs.p.awsnavigator.com/u/mdycyv/token-budgets/). A meter that
+is visible during work takes attention: people pick the short prompt and skip
+the risky run. Spend belongs in a weekly review, next to what came out of it.
+Today Quarterdeck shows credits in two places. The sidebar `UsageMeter` is
+always on screen: month total, today, last 7 days and 14 daily bars, polled
+every 5 minutes. The Stats credits section (`StatsCredits.jsx`) has cards for
+today, 7 days, the month and 30 days, then bars by project, machine and model,
+each sized against the top spender. The session header also shows context use
+(`ContextPct`), amber from 25 % and red from 50 %.
+
+- [ ] **Take the meter off the work surface.** Remove `UsageMeter` from the
+      default sidebar and put a plain "Weekly review" link in its place that
+      opens Stats. A Settings toggle "Show credits in the sidebar" brings the
+      meter back; it is off by default. The `/api/usage` poll stops while the
+      meter is hidden.
+- [ ] **Stats: weekly review first.** The credits section opens on "This
+      week" and shows credits next to what came out in the same week:
+      sessions finished (Done), sessions blocked, files written (from tool
+      calls, as Top Tools counts them) and commits in the session folders.
+      Drop the "Today" card. Daily bars become weekly bars for the last 8
+      weeks.
+- [ ] **No spend ranking.** "By project" lists projects by results (sessions
+      finished, then files written) with credits as a column. The bar sized
+      against the top spender goes. Machine and model become plain tables.
+- [ ] **Experiment brief at dispatch.** An optional "Experiment" switch in the
+      new-session form adds four one-line fields: hypothesis, budget in
+      credits, stop rule, what to show at the end. The session shows no
+      credits while it runs. When it ends or passes the budget, the detail
+      panel shows credits against the budget and asks for the result in one
+      line; a failed run with a clear lesson counts as a result. Needs a
+      per-session credit total: `backend/usage.py` already keeps totals per
+      session file, so this is a new read, not a new scan.
+- [ ] **Flag, do not block.** The weekly review marks a week above 3 times
+      the median of the previous 8 weeks, and any session that passed its
+      experiment budget. A flag is a note with links to the sessions. Nothing
+      is ever blocked.
+- [ ] **Context chip only when it needs action.** `ContextPct` turns amber at
+      25 %, so it reads like a fuel gauge on every session. Show it from 70 %
+      with the compact button. Check kiro-cli's own compaction threshold
+      first.
+- [ ] **Measure after 4 weeks.** Forecast, written before the change:
+      experiment briefs go from 0 to at least 2 a week; the share of weekly
+      credits spent in sessions with a written result goes up; weekly credits
+      rise by less than 30 %.
+
 - [ ] **One list per view.** The Sessions view shows the same sessions twice:
       in the sidebar and in the grid. Decide which one owns the list there.
 - [ ] **Settings: search and placement.** 28 sections in one panel. Add a
