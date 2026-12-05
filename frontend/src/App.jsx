@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
 // Top-level error boundary — catches any render crash in the whole app and
@@ -41,12 +41,16 @@ import { useConfirm, useConfirmPending } from './state/ConfirmContext'
 import { useSessions } from './state/SessionsContext'
 import { useApprovals } from './state/ApprovalsContext'
 import { partitionByAttention, dockBadgeCount } from './state/attention'
-import SettingsPanel from './components/SettingsPanel'
 import DetailPanel from './components/DetailPanel'
-import CollectionsPanel from './components/CollectionsPanel'
 import { CardReply, SessionCard, AttentionBar, sortRows, useRowKeys } from './components/SessionGrid'
 import StacksView from './components/StacksView'
-import StatsCredits from './components/StatsCredits'
+// Views most visits never open load on demand, so the phone parses less on
+// first load: Settings (2,900 lines), Collections and the Stats credits table.
+// The xterm shell is split the same way in DetailPanel.
+const SettingsPanel = lazy(() => import('./components/SettingsPanel'))
+const CollectionsPanel = lazy(() => import('./components/CollectionsPanel'))
+const StatsCredits = lazy(() => import('./components/StatsCredits'))
+const viewLoading = <div className="loading">Loading…</div>
 import Sidebar from './components/Sidebar'
 import { IconMenu, IconPlus, IconChevronDown, IconChevronRight, IconChevronLeft, IconSidebar } from './components/Icons'
 import { QuickCreate, CommandBar, PaletteBar, NewSessionLauncher, OrganizePanel } from './components/Launcher'
@@ -2369,39 +2373,41 @@ export default function App() {
             </>
           )}
           {view === 'collections' && (
-            <CollectionsPanel
-              archiveQuery={archiveQuery}
-              archiveResults={archiveResults}
-              archiveTotal={archiveTotal}
-              archiveError={archiveError}
-              archiveSelected={archiveSelected}
-              onArchiveSearch={handleArchiveSearch}
-              onToggleArchiveSelect={handleToggleArchiveSelect}
-              onBatchDelete={handleBatchDelete}
-              onDeleteArchive={handleDeleteArchive}
-              onRenameArchive={handleRenameArchive}
-              onSelectAllArchive={handleSelectAllArchive}
-              onDuplicateArchive={handleDuplicateArchive}
-              favourites={favourites}
-              onToggleFavourite={handleToggleFavourite}
-              onLaunchFavourite={handleLaunchFavourite}
-              sessions={sessions}
-              snapshots={snapshots}
-              onRestoreAll={handleRestoreAll}
-              onDeleteSnapshot={handleDeleteSnapshot}
-              restoring={restoring}
-              projectsData={projectsData}
-              projectsLoading={projectsLoading}
-              projectsError={projectsError}
-              onLoadProjects={loadProjects}
-              expandedProjects={expandedProjects}
-              onToggleProject={handleToggleProject}
-              onDeleteProject={handleDeleteProject}
-              selected={selected}
-              onSelectSession={selectSession}
-              source={collectionSource}
-              onChangeSource={changeCollectionSource}
-            />
+            <Suspense fallback={viewLoading}>
+              <CollectionsPanel
+                archiveQuery={archiveQuery}
+                archiveResults={archiveResults}
+                archiveTotal={archiveTotal}
+                archiveError={archiveError}
+                archiveSelected={archiveSelected}
+                onArchiveSearch={handleArchiveSearch}
+                onToggleArchiveSelect={handleToggleArchiveSelect}
+                onBatchDelete={handleBatchDelete}
+                onDeleteArchive={handleDeleteArchive}
+                onRenameArchive={handleRenameArchive}
+                onSelectAllArchive={handleSelectAllArchive}
+                onDuplicateArchive={handleDuplicateArchive}
+                favourites={favourites}
+                onToggleFavourite={handleToggleFavourite}
+                onLaunchFavourite={handleLaunchFavourite}
+                sessions={sessions}
+                snapshots={snapshots}
+                onRestoreAll={handleRestoreAll}
+                onDeleteSnapshot={handleDeleteSnapshot}
+                restoring={restoring}
+                projectsData={projectsData}
+                projectsLoading={projectsLoading}
+                projectsError={projectsError}
+                onLoadProjects={loadProjects}
+                expandedProjects={expandedProjects}
+                onToggleProject={handleToggleProject}
+                onDeleteProject={handleDeleteProject}
+                selected={selected}
+                onSelectSession={selectSession}
+                source={collectionSource}
+                onChangeSource={changeCollectionSource}
+              />
+            </Suspense>
           )}
           {view === 'stats' && !stats && <div className="empty">Loading stats…</div>}
           {view === 'stats' && stats && (
@@ -2436,7 +2442,9 @@ export default function App() {
                 </div>
               </div>
 
-              <StatsCredits onOpenFolder={(cwd) => settingsApi.openFolder(cwd)} />
+              <Suspense fallback={null}>
+                <StatsCredits onOpenFolder={(cwd) => settingsApi.openFolder(cwd)} />
+              </Suspense>
 
               <div className="stats-section">
                 <h3 className="stats-title">Top Projects (by messages)</h3>
@@ -2621,7 +2629,9 @@ export default function App() {
             </div>
           )}
           {view === 'settings' && (
-            <SettingsPanel options={options} paneTheme={paneTheme} onTogglePaneTheme={togglePaneTheme} chatFontSize={chatFontSize} onChangeChatFontSize={changeChatFontSize} showHidden={showHidden} onChangeShowHidden={changeShowHidden} showCrew={showCrew} onChangeShowCrew={changeShowCrew} sessionViewMode={sessionViewMode} onChangeViewDefault={handleChangeViewDefault} />
+            <Suspense fallback={viewLoading}>
+              <SettingsPanel options={options} paneTheme={paneTheme} onTogglePaneTheme={togglePaneTheme} chatFontSize={chatFontSize} onChangeChatFontSize={changeChatFontSize} showHidden={showHidden} onChangeShowHidden={changeShowHidden} showCrew={showCrew} onChangeShowCrew={changeShowCrew} sessionViewMode={sessionViewMode} onChangeViewDefault={handleChangeViewDefault} />
+            </Suspense>
           )}
           {view === 'stacks' && (
             <div className="stacks-panel">

@@ -1,5 +1,5 @@
 import { autoApprovePrompt } from '../state/autoApproval'
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
+import React, { Suspense, lazy, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { errorOf } from '../api/client'
 import * as api from '../api/sessions'
@@ -14,7 +14,8 @@ import useAutoGrow from '../hooks/useAutoGrow'
 import { PasteAttachments } from './PasteAttachments'
 import SideChat from './SideChat'
 import { DocCard } from './DocCard'
-import XtermPane from './XtermPane'
+// xterm.js is the largest library in the bundle and only the Shell pane uses it.
+const XtermPane = lazy(() => import('./XtermPane'))
 import ShellInputBar from './ShellInputBar'
 
 // ---------------------------------------------------------------------------
@@ -201,8 +202,8 @@ function StackItem({ item, index, count, sessionId, setStack, onDelete, onMove }
   )
 }
 
-// ── Composer chips — import shared defs from SettingsPanel ───────────────
-import { DEFAULT_COMPOSER_CHIPS, CHIP_MODES, validChip } from './SettingsPanel.jsx'
+// ── Composer chips — shared defs, also used by the editor in Settings ─────
+import { DEFAULT_COMPOSER_CHIPS, CHIP_MODES, validChip } from './composerChips'
 import { getProjectSettings, saveProjectSettings } from '../api/projectSettings.js'
 
 // Parse a pasted block into [{name, value}] pairs.
@@ -2468,16 +2469,18 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                   Terminal shell is not available in mobile browsers.
                 </div>
               ) : (
-                <XtermPane
-                  shellId={activeShellId}
-                  cwd={session?.cwd || '~'}
-                  active={shellShown}
-                  localToken={window._qdLocalToken || ''}
-                  onReady={() => { setShellSt(st => st ? { ...st, alive: true } : st) }}
-                  onDead={() => { setShellSt(st => st ? { ...st, alive: false } : st) }}
-                  cmdToSend={shellCmd || null}
-                  onCmdSent={() => setShellCmd('')}
-                />
+                <Suspense fallback={null}>
+                  <XtermPane
+                    shellId={activeShellId}
+                    cwd={session?.cwd || '~'}
+                    active={shellShown}
+                    localToken={window._qdLocalToken || ''}
+                    onReady={() => { setShellSt(st => st ? { ...st, alive: true } : st) }}
+                    onDead={() => { setShellSt(st => st ? { ...st, alive: false } : st) }}
+                    cmdToSend={shellCmd || null}
+                    onCmdSent={() => setShellCmd('')}
+                  />
+                </Suspense>
               )}
               <ShellInputBar
                 disabled={!shellSt?.alive}
