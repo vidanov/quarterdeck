@@ -4575,7 +4575,7 @@ def get_pane(session_id: str, lines: int = CAPTURE_LINES):
     # to return anyway, only a larger response to build.
     lines = max(1, min(int(lines), MAX_CAPTURE_LINES))
     pane = tmux.capture(session_id, lines)
-    size = tmux.geometry(session_id)
+    size = tmux.pane_geometry(session_id)
     body = {"managed": True, "pane": pane,
             "cols": size[0] if size else 0, "rows": size[1] if size else 0,
             "awaiting_prompt": pane_awaiting_approval(pane)}

@@ -1281,17 +1281,76 @@ def resize(session_id: str, cols: int, rows: int) -> dict:
         _tmux("resize-window", "-t", name, "-x", str(cols), "-y", str(rows))
     except TmuxError as e:
         return {"ok": False, "error": str(e)}
+    # The cached capture holds the old screen and the old size (pane_geometry).
+    _capture_cache.pop(session_id, None)
+    _geometry_cache[session_id] = (cols, rows)
     return {"ok": True, "cols": cols, "rows": rows, "changed": True}
 
 
 # ponytail: TTL cache for capture-pane results; avoids spawning a subprocess on
 # every poll for each managed session. TTL of 0.4s is shorter than the 0.5s
 # poll-busy-ms minimum, so a fast poll still sees fresh output.
-# session_id -> (ts, lines, result). Capped: an entry can hold MAX_CAPTURE_LINES
-# of pane text, and entries are only dropped when their tmux session is gone —
-# so a long-lived process accumulated one per session it ever captured.
+# session_id -> (ts, lines, text, meta). `text` is `capture-pane -S -<lines>`;
+# `meta` is (history lines in text, pane height, cols, rows) read in the same
+# tmux call, or None when tmux did not report it. Capped: an entry can hold
+# MAX_CAPTURE_LINES of pane text, and entries are only dropped when their tmux
+# session is gone — so a long-lived process accumulated one per session it ever
+# captured.
 _capture_cache: LruCache = LruCache(maxsize=64)
 _CAPTURE_TTL = 0.4  # seconds
+# One open session is read by three callers that each want a different depth:
+# the sessions scan 30 lines, /live 40, /pane max(rows × 6, 400). The cache
+# only served a caller whose depth was covered, so whichever small caller came
+# first in a tick forked tmux and the larger one forked again. Each session
+# remembers the deepest request of the last few seconds and every capture takes
+# that depth; smaller callers get the same text cut down to what they asked.
+# session_id -> (ts, lines) of the deepest recent request.
+_capture_wanted: LruCache = LruCache(maxsize=64)
+_CAPTURE_WANT_WINDOW = 5.0  # seconds a deep request keeps raising shallower captures
+# Appended to every capture as one more tmux command in the same fork. The pane
+# height is what lets a deep capture be cut to a shallow one; the window size is
+# what /pane reports, and was a display-message fork of its own on every poll.
+_CAPTURE_META = "#{pane_height} #{window_width} #{window_height}"
+_CAPTURE_META_RE = re.compile(r"(\d+) (\d+) (\d+)")
+# How old a capture's window size may be when /pane reports it. Sizes we set
+# drop the capture (resize); this only bounds a change made from a terminal.
+_CAPTURE_GEOMETRY_TTL = 2.0
+
+
+def _capture_args(name: str, lines: int) -> tuple[str, ...]:
+    """capture-pane plus the pane's size, as one tmux invocation."""
+    return ("capture-pane", "-p", "-t", name, "-S", f"-{lines}", ";",
+            "display-message", "-p", "-t", name, _CAPTURE_META)
+
+
+def _split_capture(out: str) -> tuple[str, tuple[int, int, int, int] | None]:
+    """Split the output of _capture_args into the pane text and its meta.
+
+    capture-pane prints every line, blank ones included, with a newline: the
+    history lines asked for (fewer if the pane has less) and then exactly
+    pane-height visible rows. display-message adds one last line. Without that
+    line (tmux refused the second command) the text is returned whole, uncut.
+    """
+    body = out[:-1] if out.endswith("\n") else out
+    head, sep, last = body.rpartition("\n")
+    m = _CAPTURE_META_RE.fullmatch(last)
+    if not m:
+        return out, None
+    text = head + sep
+    height, cols, rows = (int(g) for g in m.groups())
+    history = max(0, text.count("\n") - height)
+    return text, (history, height, cols, rows)
+
+
+def _cut_capture(text: str, meta: tuple | None, lines: int) -> str:
+    """What `capture-pane -S -<lines>` would have printed, cut from a deeper capture."""
+    if not meta:
+        return text
+    drop = meta[0] - min(meta[0], lines)
+    if drop <= 0:
+        return text
+    rest = text.split("\n", drop)
+    return rest[-1] if len(rest) > drop else ""
 # session_id -> when its capture last timed out. While set, capture() answers
 # with the last good capture and capture_is_stale() says so. A capture-pane
 # that times out was a TmuxError straight to the caller: 144 /pane, 94
@@ -1307,33 +1366,57 @@ def capture(session_id: str, lines: int = CAPTURE_LINES) -> str:
 
     This is what the TUI is actually showing, which is how permission prompts
     are detected — unlike the JSONL heuristics, it involves no guessing.
-    Cached for _CAPTURE_TTL seconds to avoid a subprocess fork on every poll cycle.
+    Cached for _CAPTURE_TTL seconds to avoid a subprocess fork on every poll cycle,
+    at the deepest depth any caller asked for lately (see _capture_wanted).
     On a tmux timeout, returns the last good capture ("" if there is none yet)
     and marks it stale: see capture_is_stale.
     """
-    import time as _t
-    now = _t.time()
+    now = time.time()
+    want = _capture_wanted.get(session_id)
+    if want is None or now - want[0] >= _CAPTURE_WANT_WINDOW or lines >= want[1]:
+        _capture_wanted[session_id] = (now, lines)
+        depth = lines
+    else:
+        depth = want[1]
     cached = _capture_cache.get(session_id)
     if cached and (now - cached[0]) < _CAPTURE_TTL and cached[1] >= lines:
-        # Return cached result if it was captured with at least as many lines
-        return cached[2]
+        # Captured at least this deep within the TTL: cut it to size.
+        return _cut_capture(cached[2], cached[3], lines)
     timed_out = _capture_stale.get(session_id)
     if timed_out is not None and now - timed_out < _CAPTURE_TIMEOUT_BACKOFF:
-        return cached[2] if cached else ""
+        return _cut_capture(cached[2], cached[3], lines) if cached else ""
     name = tmux_name(session_id)
     if not session_exists(name):
         _capture_cache.pop(session_id, None)
         _capture_stale.pop(session_id, None)
         return ""
     try:
-        result = _tmux("capture-pane", "-p", "-t", name, "-S", f"-{lines}", check=False,
-                       timeout=4)
+        out = _tmux(*_capture_args(name, depth), check=False, timeout=4)
     except TmuxTimeout:
-        _capture_stale[session_id] = _t.time()
-        return cached[2] if cached else ""
-    _capture_cache[session_id] = (now, lines, result)
+        _capture_stale[session_id] = time.time()
+        return _cut_capture(cached[2], cached[3], lines) if cached else ""
+    text, meta = _split_capture(out)
+    _capture_cache[session_id] = (now, depth, text, meta)
+    if meta:
+        _geometry_cache[session_id] = (meta[2], meta[3])
     _capture_stale.pop(session_id, None)
-    return result
+    return _cut_capture(text, meta, lines)
+
+
+def pane_geometry(session_id: str) -> tuple[int, int] | None:
+    """(cols, rows) as read by the last capture, else geometry().
+
+    /pane needs the size on every poll right after capturing, and the capture
+    already read it in the same tmux call. resize() drops the capture, so a
+    size we set ourselves is never answered from before the change.
+    """
+    cached = _capture_cache.get(session_id)
+    if cached and cached[3] and time.time() - cached[0] < _CAPTURE_GEOMETRY_TTL:
+        return cached[3][2], cached[3][3]
+    if session_id in _capture_stale:
+        # tmux just timed out on this session: the last size, not a second wait.
+        return _geometry_cache.get(session_id)
+    return geometry(session_id)
 
 
 def capture_is_stale(session_id: str) -> bool:
@@ -1349,18 +1432,18 @@ def capture_fresh(session_id: str, lines: int = CAPTURE_LINES) -> str:
     before our own keystroke landed. For the same reason a tmux timeout is
     raised here rather than answered with the last good capture.
     """
-    import time as _t
     _capture_cache.pop(session_id, None)
     name = tmux_name(session_id)
     if not session_exists(name):
         _capture_stale.pop(session_id, None)
         return ""
-    now = _t.time()
-    result = _tmux("capture-pane", "-p", "-t", name, "-S", f"-{lines}", check=False,
-                   timeout=4)
-    _capture_cache[session_id] = (now, lines, result)
+    now = time.time()
+    text, meta = _split_capture(_tmux(*_capture_args(name, lines), check=False, timeout=4))
+    _capture_cache[session_id] = (now, lines, text, meta)
+    if meta:
+        _geometry_cache[session_id] = (meta[2], meta[3])
     _capture_stale.pop(session_id, None)
-    return result
+    return text
 
 
 def rename(old_session_id: str, new_session_id: str) -> dict:

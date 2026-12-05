@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -810,8 +812,8 @@ class TestCaptureTimeout:
         monkeypatch.setattr(tm, "_tmux", tmux)
         assert tm.capture("s1") == "screen one"
         assert not tm.capture_is_stale("s1")
-        ts, lines, text = tm._capture_cache.get("s1")
-        tm._capture_cache["s1"] = (ts - 1, lines, text)  # past the 0.4 s TTL
+        ts, *rest = tm._capture_cache.get("s1")
+        tm._capture_cache["s1"] = (ts - 1, *rest)  # past the 0.4 s TTL
         assert tm.capture("s1") == "screen one"
         assert tm.capture_is_stale("s1")
         for _ in range(10):  # within the backoff: no new fork
@@ -873,10 +875,141 @@ class TestCaptureTimeout:
         def tmux(*args, **kwargs):
             raise tm.TmuxTimeout("timed out")
 
-        ts, lines, text = tm._capture_cache.get("s1")
-        tm._capture_cache["s1"] = (ts - 1, lines, text)
+        ts, *rest = tm._capture_cache.get("s1")
+        tm._capture_cache["s1"] = (ts - 1, *rest)
         monkeypatch.setattr(tm, "_tmux", tmux)
         stale = api.get_pane("s1")
         assert stale["pane"] == "screen"
         assert stale["stale"] is True
         assert (stale["cols"], stale["rows"]) == (120, 36)
+
+
+def _screen(history: int, height: int, cols: int = 120) -> str:
+    """Output of _capture_args: `history` scrollback lines, `height` rows, meta."""
+    rows = [f"h{i}" for i in range(history)] + [f"v{i}" for i in range(height - 1)] + [""]
+    return "\n".join(rows) + "\n" + f"{height} {cols} {height}\n"
+
+
+class TestCaptureOncePerTick:
+    """One tmux fork per session per tick, whatever depth each caller asks.
+
+    The scan asks 30 lines, /live 40, /pane max(rows × 6, 400). The cache only
+    answered a caller whose depth was covered, so a shallow caller first in a
+    tick forked and the deep one forked again; /pane forked a third time for
+    the window size.
+    """
+
+    @staticmethod
+    def _fresh(monkeypatch, out, calls):
+        from backend.cache import LruCache
+        for name in ("_capture_cache", "_capture_stale", "_geometry_cache", "_capture_wanted"):
+            monkeypatch.setattr(tm, name, LruCache(maxsize=64))
+        monkeypatch.setattr(tm, "list_tmux_sessions", lambda: ["kiro-s1"])
+
+        def tmux(*args, **kwargs):
+            calls.append(args)
+            return out
+        monkeypatch.setattr(tm, "_tmux", tmux)
+
+    def test_split_reads_the_meta_line(self):
+        text, meta = tm._split_capture(_screen(history=50, height=10))
+        assert meta == (50, 10, 120, 10)
+        assert text.count("\n") == 60 and text.startswith("h0\n") and text.endswith("v8\n\n")
+
+    def test_split_without_meta_keeps_the_text_whole(self):
+        assert tm._split_capture("just a screen\n") == ("just a screen\n", None)
+
+    def test_cut_matches_a_shallower_capture(self):
+        text, meta = tm._split_capture(_screen(history=50, height=10))
+        cut = tm._cut_capture(text, meta, 30)
+        assert cut.count("\n") == 40 and cut.startswith("h20\n")
+        assert tm._cut_capture(text, meta, 50) == text
+        assert tm._cut_capture(text, meta, 80) == text   # deeper than the history there is
+
+    def test_cut_never_drops_visible_rows(self):
+        text, meta = tm._split_capture(_screen(history=0, height=5))
+        assert tm._cut_capture(text, meta, 1) == text
+
+    def test_deep_then_shallow_is_one_fork(self, monkeypatch):
+        calls = []
+        self._fresh(monkeypatch, _screen(history=400, height=30), calls)
+        deep = tm.capture("s1", 400)
+        shallow = tm.capture("s1", 30)
+        assert len(calls) == 1
+        assert deep.count("\n") == 430
+        assert shallow.count("\n") == 60 and shallow.startswith("h370\n")
+
+    def test_a_recent_deep_request_raises_the_next_shallow_capture(self, monkeypatch):
+        calls = []
+        self._fresh(monkeypatch, _screen(history=400, height=30), calls)
+        tm.capture("s1", 400)
+        ts, *rest = tm._capture_cache.get("s1")
+        tm._capture_cache["s1"] = (ts - 1, *rest)       # TTL passed
+        tm.capture("s1", 30)                               # the scan, first this tick
+        tm.capture("s1", 400)                              # /pane, same tick
+        assert len(calls) == 2
+        assert calls[1][:6] == ("capture-pane", "-p", "-t", "kiro-s1", "-S", "-400")
+
+    def test_shallow_captures_return_once_nobody_asks_deep(self, monkeypatch):
+        calls = []
+        self._fresh(monkeypatch, _screen(history=400, height=30), calls)
+        tm.capture("s1", 400)
+        tm._capture_wanted["s1"] = (tm._capture_wanted.get("s1")[0] - tm._CAPTURE_WANT_WINDOW - 1, 400)
+        tm._capture_cache.pop("s1")
+        tm.capture("s1", 30)
+        assert calls[-1][5] == "-30"
+
+    def test_pane_geometry_comes_from_the_capture(self, monkeypatch):
+        calls = []
+        self._fresh(monkeypatch, _screen(history=10, height=36, cols=120), calls)
+        tm.capture("s1", 400)
+        assert tm.pane_geometry("s1") == (120, 36)
+        assert len(calls) == 1
+
+    def test_pane_route_forks_once(self, monkeypatch):
+        from backend import api
+        calls = []
+        self._fresh(monkeypatch, _screen(history=10, height=36, cols=120), calls)
+        monkeypatch.setattr(api.tmux, "is_managed", lambda sid: True)
+        body = api.get_pane("s1", lines=400)
+        assert (body["cols"], body["rows"]) == (120, 36)
+        assert len(calls) == 1
+
+    def test_resize_drops_the_capture(self, monkeypatch):
+        calls = []
+        self._fresh(monkeypatch, _screen(history=10, height=36, cols=120), calls)
+        monkeypatch.setattr(tm, "session_exists", lambda name: True)
+        monkeypatch.setattr(tm, "geometry", lambda sid: (120, 36))
+        tm.capture("s1", 400)
+        assert tm.resize("s1", 100, 30)["changed"] is True
+        assert tm._capture_cache.get("s1") is None     # next /pane captures the new size
+        assert tm._geometry_cache.get("s1") == (100, 30)
+
+
+@pytest.mark.skipif(not __import__("shutil").which("tmux"), reason="tmux not installed")
+class TestCaptureCutAgainstRealTmux:
+    """A cut of a deep capture is byte-identical to tmux's own shallower capture.
+
+    Runs on a private tmux server (-L), never the one Quarterdeck sessions use.
+    """
+
+    def test_cut_equals_capture_pane(self):
+        import subprocess
+        import time as _time
+        sock = f"qd-test-{os.getpid()}"
+        base = ["tmux", "-L", sock, "-f", "/dev/null"]
+        subprocess.run([*base, "new-session", "-d", "-s", "t", "-x", "80", "-y", "12",
+                        "for i in $(seq 1 60); do echo line$i; done; printf 'prompt> '; sleep 30"],
+                       check=True)
+        try:
+            _time.sleep(0.5)
+            out = subprocess.run([*base, *tm._capture_args("t", 400)],
+                                 capture_output=True, text=True, check=True).stdout
+            text, meta = tm._split_capture(out)
+            assert meta is not None and meta[1] == 12
+            for n in (1, 5, 30, 49, 50, 400):
+                direct = subprocess.run([*base, "capture-pane", "-p", "-t", "t", "-S", f"-{n}"],
+                                        capture_output=True, text=True, check=True).stdout
+                assert tm._cut_capture(text, meta, n) == direct, n
+        finally:
+            subprocess.run([*base, "kill-server"], capture_output=True)
