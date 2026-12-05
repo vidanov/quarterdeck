@@ -112,9 +112,9 @@ def test_file_deleted_during_listing_is_skipped(cache, monkeypatch):
 
 
 def test_build_check_cannot_block_other_requests(tmp_path, monkeypatch):
-    state = tmp_path / ".osa-kiro"
-    state.mkdir()
-    (state / "build-stamp.json").write_text('{"git_sha": "abc"}')
+    stamp = tmp_path / "build-stamp.json"
+    stamp.write_text('{"git_sha": "abc"}')
+    monkeypatch.setattr(api, "_build_stamp_path", lambda: stamp)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("DECK_DEV", "1")
     entered, release = threading.Event(), threading.Event()

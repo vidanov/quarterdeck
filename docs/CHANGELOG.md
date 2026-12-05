@@ -6,6 +6,14 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-05
 
+### Build self-check describes the running build
+
+**Why**: `/api/health/build` read `~/.osa-kiro/build-stamp.json` before the stamp bundled in the app. Every checkout that ran `build-app.sh` overwrote the home file, so the check described the last build made anywhere. On 2026-12-05 08:14 the installed bundle's stamp said `ee25ebd` (branch `claude/right-sidebar-always-opens-beef48`) while the home stamp said `6cf01ab` (branch `feat/reanimate-stalled-sessions`, dirty), and the endpoint reported the second.
+
+**Fix** (`backend/api.py` `_build_stamp_path`): the endpoint reads only `backend/build-stamp.json` next to `api.py`. PyInstaller copies the `backend` folder, so inside the app that is the stamp of the build the app was made from; in a source checkout it is the stamp of the last `build-app.sh` run in that checkout. No stamp, or an unreadable one, returns `stamp_missing`, now with `dev_mode` and `bundle_mode` as well. The home stamp is not a fallback: with the home file as the only stamp, a checkout that never built would report someone else's build.
+
+**`build-app.sh`** no longer writes `~/.osa-kiro/build-stamp.json`, neither before PyInstaller nor in the closing refresh. Nothing else read it, and a file that every build overwrites is the same bug waiting for a new reader. An existing home file is left alone and ignored.
+
 ### Right pane starts closed
 
 **Why**: the right pane (Session info, Files, Shell) saved its open state in `localStorage` (`rpane-open`) and restored it on every mount of `DetailPanel`. After opening it once, every session opened with the pane, including after a reload or app restart.
