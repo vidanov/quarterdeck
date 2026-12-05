@@ -1,10 +1,21 @@
-"""Incremental delivery-history index; archive I/O never runs in HTTP workers."""
+"""Incremental delivery-history index; archive I/O never runs in HTTP workers.
+
+Two roles. The writer (`start()`) scans the daily .jsonl files and keeps
+index.json; it runs in the scan worker process (backend/scan_worker.py), or on
+a thread in the server when the worker is off. The reader (`follow()`) is the
+server's side when the worker writes: it parses index.json again only when the
+file changes, and keeps the records the server itself appended until the
+writer has them on file.
+"""
+import collections
 import hashlib
 import json
 import os
 import threading
 import time
 from pathlib import Path
+
+from .cache import LruCache, cached_json
 
 
 class DeliveryIndex:
@@ -23,14 +34,50 @@ class DeliveryIndex:
         self.stop = threading.Event()
         self.cache = self.root / 'index.json'
         self.thread = threading.Thread(target=self.run, daemon=True, name='delivery-index')
+        # Writer: whether index.json says a full pass has finished.
+        self.file_complete = False
+        # Reader: the parse the records were built from, and what this process
+        # appended since (re-applied after each reload until the file has it).
+        self.following = False
+        self._parsed = None
+        self._parse_pool = LruCache(maxsize=1)
+        self._local = collections.deque(maxlen=512)
 
     def start(self):
         self.thread.start()
 
-    def add(self, record):
+    def follow(self):
+        """Serve get() from index.json as another process writes it."""
+        self.following = True
+
+    def _refresh(self):
+        """Reader: rebuild from index.json if it changed since the last read."""
+        data = cached_json(self.cache, None, cache=self._parse_pool, copy=False)
+        if data is self._parsed:
+            return
+        self._parsed = data
+        records = {}
+        complete = False
+        if isinstance(data, dict) and data.get('version') == 1:
+            complete = bool(data.get('complete'))
+            # The parse is shared and never changed: entries are rebuilt, the
+            # records inside them are only referenced.
+            for sid, entry in (data.get('records') or {}).items():
+                records[sid] = {'static': entry.get('static') or {},
+                                'probes': dict(entry.get('probes') or {})}
+        with self.lock:
+            self.records = records
+            self.ready = complete
+            local = list(self._local)
+        for record in local:
+            self.add(record, remember=False)
+
+    def add(self, record, remember=True):
         sid = record.get('session_id')
         if not isinstance(sid, str):
             return
+        if self.following and remember:
+            self._local.append(record)
         with self.lock:
             entry = self.records.setdefault(sid, {'static': {}, 'probes': {}})
             if record.get('method') == 'static_inference':
@@ -44,6 +91,8 @@ class DeliveryIndex:
                     self.dirty = True
 
     def get(self, sid):
+        if self.following:
+            self._refresh()
         with self.lock:
             entry = self.records.get(sid, {})
             return (dict(entry.get('static', {})),
@@ -59,6 +108,7 @@ class DeliveryIndex:
                 for probe in entry['probes'].values():
                     self.add(probe)
             self.offsets = data['offsets']
+            self.file_complete = bool(data.get('complete'))
             with self.lock:
                 self.dirty = False  # what was just read is what the file holds
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -74,7 +124,9 @@ class DeliveryIndex:
         with self.lock:
             if not (self.dirty or force):
                 return False
-            body = json.dumps({'version': 1, 'records': self.records, 'offsets': self.offsets})
+            complete = self.ready
+            body = json.dumps({'version': 1, 'records': self.records, 'offsets': self.offsets,
+                               'complete': complete})
             # Cleared with the snapshot rather than after the write, so a
             # record added while the file is being written leaves it set for
             # the next pass. A failed write sets it again below.
@@ -88,6 +140,7 @@ class DeliveryIndex:
             raise
         finally:
             temp.unlink(missing_ok=True)
+        self.file_complete = complete
         return True
 
     def scan_file(self, path):
@@ -138,6 +191,9 @@ class DeliveryIndex:
                         return
                 with self.lock:
                     self.ready = True
+                    # A reader learns that the pass finished from the file.
+                    if not self.file_complete:
+                        self.dirty = True
                 self.checkpoint()
             except OSError:
                 pass  # retry transient filesystem errors without killing indexing

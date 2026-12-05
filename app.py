@@ -650,5 +650,10 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--pty-exec"]:
         from backend.pty_child import exec_shell
         exec_shell(sys.argv[2:])
+    elif sys.argv[1:2] == ["--scan-worker"]:
+        # The heavy scans' process (backend/scan_worker.py), started by the
+        # backend with this same binary: no window, no server.
+        from backend.scan_worker import main as scan_worker_main
+        scan_worker_main()
     else:
         main()

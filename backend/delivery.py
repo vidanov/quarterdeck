@@ -39,7 +39,13 @@ _delivery_dir: Optional[Path] = None
 _agents_dir: Optional[Path] = None
 
 
-def init(delivery_dir: Path, agents_dir: Path) -> None:
+def init(delivery_dir: Path, agents_dir: Path, scan: bool = True) -> None:
+    """Set the folders and start the index.
+
+    `scan=False` when the scan worker keeps index.json: this process then
+    only reads it (DeliveryIndex.follow). `start_scanning()` takes the scan
+    back if the worker goes away.
+    """
     global _delivery_dir, _agents_dir, _index
     _delivery_dir = delivery_dir
     _agents_dir = agents_dir
@@ -48,6 +54,18 @@ def init(delivery_dir: Path, agents_dir: Path) -> None:
     if _index is not None:
         _index.stop.set()
     _index = DeliveryIndex(delivery_dir)
+    if scan:
+        _index.start()
+    else:
+        _index.follow()
+
+
+def start_scanning() -> None:
+    """Scan in this process from now on (the scan worker gave up)."""
+    global _index
+    if _index is None or not _index.following or _delivery_dir is None:
+        return
+    _index = DeliveryIndex(_delivery_dir)
     _index.start()
 
 

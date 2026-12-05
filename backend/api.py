@@ -41,6 +41,7 @@ from . import tmux_manager as tmux
 from . import v3 as v3mod
 from . import usage as usage_mod
 from . import remote_usage
+from . import scan_worker
 from . import experiments
 from . import review as review_mod
 from . import workspace
@@ -109,7 +110,11 @@ async def lifespan(_app: FastAPI):
     audit.sync_flag()
     audit.sweep()
     ownership.init(OWNERS_DIR)
-    delivery.init(DELIVERY_DIR, AGENTS_DIR)
+    # The delivery index, the projects scan and the search refresh run in a
+    # low-priority worker process, so their JSON parsing never holds this
+    # process's GIL (backend/scan_worker.py). Without it, they run here.
+    worker = _start_scan_worker()
+    delivery.init(DELIVERY_DIR, AGENTS_DIR, scan=worker is None)
     corrections.init(CORRECTIONS_DIR)
     # Tighten profile credential files to owner-only on every startup.
     # These contain live OAuth refresh tokens; the umask on older saves may
@@ -212,14 +217,29 @@ async def lifespan(_app: FastAPI):
     threading.Thread(target=_sessions_bg_refresh, daemon=True, name="sessions-bg-refresh").start()
 
     # Build/refresh FTS5 search index in background. Non-blocking and non-fatal.
+    # In the scan worker when it runs: a full rebuild parses every transcript's
+    # first prompts, 48 MB lines included (85 s, worst GIL wait 459 ms here).
     def _refresh_search_index():
         try:
+            if worker is not None:
+                try:
+                    worker.call("search", timeout=3600, sessions_dir=str(SESSIONS_DIR),
+                                db=str(search_mod._DB_PATH))
+                    return
+                except scan_worker.WorkerUnavailable:
+                    pass  # gone or given up: refresh here instead
+                except (TimeoutError, RuntimeError) as exc:
+                    print(f"[deck] search refresh in the scan worker: {exc}", file=sys.stderr)
+                    return
             search_mod.refresh_stale(SESSIONS_DIR)
         except Exception:
             pass
     threading.Thread(target=_refresh_search_index, daemon=True, name="search-index-refresh").start()
 
     yield
+
+    if worker is not None:
+        worker.stop()
 
     # Shutdown: stop all ACP observer subprocesses cleanly.
     acp_observer.detach_all()
@@ -451,6 +471,24 @@ def _check_auto_advance(last_seen: dict, summarising: set | None = None):
         if sq_item:
             last_seen[f"sq:{session_id}"] = now
             _sq_send_delayed(session_id, sq_item["text"])
+
+
+_scan_worker: "scan_worker.ScanWorker | None" = None
+
+
+def _start_scan_worker() -> "scan_worker.ScanWorker | None":
+    """Start the scan worker process, or None to scan in this process."""
+    global _scan_worker
+    if not scan_worker.enabled():
+        return None
+    worker = scan_worker.ScanWorker(
+        standing=[{"job": "delivery", "root": str(DELIVERY_DIR)}],
+        on_give_up=delivery.start_scanning,
+    )
+    if not worker.start():
+        return None
+    _scan_worker = worker
+    return worker
 
 
 app = FastAPI(title="Quarterdeck", lifespan=lifespan)
@@ -10513,6 +10551,8 @@ _projects_refreshing = False
 # transcript whose mtime or size moved is read again, and its lines are not
 # parsed: see _transcript_counts.
 PROJECTS_COUNTS_FILE = STATE_DIR / "projects-counts.json"
+# The scan worker's result: {"started": epoch, "payload": <the /api/projects body>}.
+PROJECTS_SCAN_FILE = STATE_DIR / "state" / "projects.json"
 _PROJECTS_COUNTS_VERSION = 1
 _projects_counts: dict | None = None  # name -> [mtime_ns, size, turns, messages]
 _projects_counts_dir: str | None = None  # the SESSIONS_DIR those names are in
@@ -10686,12 +10726,33 @@ def _projects_refresh_now(background: bool = False, newer_than: float | None = N
                 and (newer_than is None or ts >= newer_than)):
             return {**cached, "cached": False, "age_seconds": round(time.time() - ts, 1)}
         started = time.time()
-        payload = _compute_projects()
+        payload = _compute_projects_offloaded()
         with _projects_state_lock:
             if _projects_cache["gen"] == gen:
                 _projects_cache["data"] = payload
                 _projects_cache["ts"] = started
     return {**payload, "cached": False, "age_seconds": 0}
+
+
+def _compute_projects_offloaded() -> dict:
+    """_compute_projects in the scan worker, read back through cached_json;
+    here when the worker is off or gone."""
+    worker = _scan_worker
+    if worker is not None:
+        try:
+            worker.call("projects", timeout=600, sessions_dir=str(SESSIONS_DIR),
+                        counts_file=str(PROJECTS_COUNTS_FILE), out=str(PROJECTS_SCAN_FILE))
+            data = cached_json(PROJECTS_SCAN_FILE, None, copy=False)
+            if isinstance(data, dict) and isinstance(data.get("payload"), dict):
+                return data["payload"]
+            print("[deck] projects: the scan worker wrote no payload; scanning here",
+                  file=sys.stderr)
+        except scan_worker.WorkerUnavailable:
+            pass
+        except (TimeoutError, RuntimeError) as exc:
+            print(f"[deck] projects scan in the scan worker: {exc}; scanning here",
+                  file=sys.stderr)
+    return _compute_projects()
 
 
 def _compute_projects() -> dict:

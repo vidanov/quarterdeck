@@ -171,7 +171,7 @@ def test_loaded_index_is_clean_and_keeps_records_with_offsets(tmp_path):
     assert not loaded.dirty
     assert loaded.checkpoint() is False
     saved = json.loads(loaded.cache.read_text())
-    assert set(saved) == {'version', 'records', 'offsets'}
+    assert set(saved) == {'version', 'records', 'offsets', 'complete'}
     assert saved['offsets'][path.name][1] == path.stat().st_size
 
 
