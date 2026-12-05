@@ -3,6 +3,7 @@
 The bug: recent_files stat'ed all 4,183 files in the watched folder every 5 s,
 and the scan was on CPU in 51 of 158 stall dumps.
 """
+import os
 import time
 
 import pytest
@@ -71,3 +72,72 @@ def test_safety_rescan_after_a_minute(folder):
     screenshots.recent_files()
     settle()
     assert len(scans) == 2
+
+
+# First launch of a new build froze on 2026-12-05: FSEvents opened a parent of
+# the watched folder from C while holding the GIL, and that open() waited.
+# start() now opens the folder and every parent itself, GIL released, first.
+
+class FakeObserver:
+    def __init__(self, events):
+        self.events = events
+        self.daemon = False
+
+    def schedule(self, handler, path, recursive=False):
+        self.events.append(("schedule", path))
+
+    def start(self):
+        self.events.append(("start",))
+
+    def is_alive(self):
+        return False
+
+
+@pytest.fixture
+def watched(tmp_path, monkeypatch):
+    shots = tmp_path / "deep" / "shots"
+    shots.mkdir(parents=True)
+    events = []
+    real_open, real_close = os.open, os.close
+
+    def recording_open(path, flags, *args, **kwargs):
+        fd = real_open(path, flags, *args, **kwargs)
+        events.append(("open", str(path), flags, fd))
+        return fd
+
+    def recording_close(fd):
+        events.append(("close", fd))
+        real_close(fd)
+
+    monkeypatch.setattr(os, "open", recording_open)
+    monkeypatch.setattr(os, "close", recording_close)
+    monkeypatch.setattr(screenshots, "Observer", lambda: FakeObserver(events))
+    monkeypatch.setattr(screenshots, "_observer", None)
+    return shots, events
+
+
+def test_start_opens_every_parent_before_fsevents(watched):
+    shots, events = watched
+    assert screenshots.start(str(shots)) == {"ok": True, "watching": str(shots)}
+
+    scheduled_at = events.index(("schedule", str(shots)))
+    before = events[:scheduled_at]
+    opens = {e[1]: e for e in before if e[0] == "open"}
+    real = shots.resolve()
+    for folder in (real, *real.parents):
+        assert str(folder) in opens, f"{folder} not opened before schedule"
+        flags = opens[str(folder)][2]
+        assert flags & getattr(os, "O_EVTONLY", 0) == getattr(os, "O_EVTONLY", 0)
+        assert ("close", opens[str(folder)][3]) in before, f"{folder} left open"
+
+
+def test_unreadable_parent_stops_the_watcher_before_fsevents(watched, monkeypatch):
+    shots, events = watched
+
+    def refuse(p):
+        raise PermissionError(1, "Operation not permitted", str(p))
+
+    monkeypatch.setattr(screenshots, "_open_parents", refuse)
+    result = screenshots.start(str(shots))
+    assert "No access" in result["error"]
+    assert not any(e[0] == "schedule" for e in events)

@@ -224,7 +224,11 @@ def preflight() -> list[str]:
     return missing
 
 
-def wait_for_backend(port, timeout=60, thread=None):
+# The first launch after an install can take well over 10 s; see wait_for_backend.
+BACKEND_WAIT_S = 60
+
+
+def wait_for_backend(port, timeout=BACKEND_WAIT_S, thread=None):
     """Wait until backend is responsive.
 
     Polls /app/ rather than /api/sessions: /api/sessions now requires the local
@@ -247,6 +251,17 @@ def wait_for_backend(port, timeout=60, thread=None):
         except Exception:
             time.sleep(0.2)
     return False
+
+
+def backend_failure_message(port: int, still_running: bool, log_path: Path) -> str:
+    """What the launcher's error dialog says when the backend never answered."""
+    if still_running:
+        cause = (f"The backend did not answer on port {port} within "
+                 f"{BACKEND_WAIT_S} seconds.")
+    else:
+        cause = f"The backend stopped while starting on port {port}."
+    return (f"{cause}\n\nOpen Quarterdeck again. If it fails a second time, "
+            f"the log is in {log_path}.")
 
 
 EDIT_MENU_ITEMS = (
@@ -446,6 +461,11 @@ def main():
 
     if not wait_for_backend(port, thread=backend_thread):
         print(f"[deck] backend did not come up on port {port}", file=sys.stderr)
+        # A Finder launch has no terminal, so stderr alone looked like the app
+        # quitting for no reason.
+        show_alert("Quarterdeck could not start",
+                   backend_failure_message(port, backend_thread.is_alive(),
+                                           Path.home() / '.osa-kiro' / 'logs' / f'{log_name}.log'))
         sys.exit(1)
 
     # Pre-warm the macOS keychain and cache the local token. Both operations

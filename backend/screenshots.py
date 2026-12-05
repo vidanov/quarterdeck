@@ -91,6 +91,27 @@ def is_watching() -> bool:
         return _observer is not None and _observer.is_alive()
 
 
+# O_EVTONLY opens a folder for change notifications only, the way FSEvents
+# opens it. It is macOS-only; elsewhere a plain read-only open stands in.
+_EVTONLY = getattr(os, "O_EVTONLY", 0)
+
+
+def _open_parents(p: Path) -> None:
+    """Open the folder and each of its parents once, then close them.
+
+    FSEventStreamCreate opens the watched folder and every parent of it
+    (`watch_all_parents`) so it can notice a rename higher up. watchdog calls
+    it from C while holding the GIL, so an open() that waits there, for a
+    macOS access check on a new code signature, freezes every other thread.
+    On 2026-12-05 that kept a new build's backend from answering at all.
+    os.open releases the GIL, so any wait happens here, and the opens inside
+    FSEvents then find the answer already known.
+    """
+    for folder in (p, *p.parents):
+        fd = os.open(folder, os.O_RDONLY | _EVTONLY)
+        os.close(fd)
+
+
 def start(path: str = "") -> dict:
     """Start watching the given directory. Returns status."""
     global _observer
@@ -106,8 +127,10 @@ def start(path: str = "") -> dict:
     # open() call while holding the GIL, which froze the whole backend at
     # startup (blank window, port never opened). os.listdir blocks with the GIL
     # released, so ask here first; the watcher starts only once access is known.
+    # FSEvents also opens every parent folder; _open_parents covers those.
     try:
         os.listdir(p)
+        _open_parents(p.resolve())
     except PermissionError:
         return {"error": f"No access to {folder}: allow Quarterdeck in System Settings, Privacy & Security, Files and Folders"}
     except OSError as exc:
