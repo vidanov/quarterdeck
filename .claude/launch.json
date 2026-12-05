@@ -5,9 +5,19 @@
       "name": "osa-kiro",
       "comment": "Port comes from $PORT so two sessions can preview at once. Nothing here needs a fixed one: no OAuth callback, no webhook, and the UI is served by the backend itself at /app, so CORS never applies. uvicorn reads UVICORN_PORT rather than PORT, hence the shell bridge.",
       "runtimeExecutable": "sh",
-      "runtimeArgs": ["-c", "exec venv/bin/uvicorn backend.api:app --port \"${PORT:-19421}\""],
+      "runtimeArgs": [
+        "-c",
+        "exec venv/bin/uvicorn backend.api:app --port \"${PORT:-19421}\""
+      ],
       "port": 19421,
       "autoPort": true
+    },
+    {
+      "name": "deck-dev",
+      "comment": "The AGENTS.md dev setup from this checkout: start.sh runs the backend on 19419 with DECK_DEV (so /api/dev/token answers) and Vite on 5173, whose proxy adds the local token. Use it when the page must load real data.",
+      "runtimeExecutable": "./start.sh",
+      "runtimeArgs": [],
+      "port": 5173
     }
   ]
 }

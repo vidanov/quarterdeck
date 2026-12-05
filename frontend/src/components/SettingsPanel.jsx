@@ -589,7 +589,7 @@ function ConciergeSettings({ options }) {
   )
 }
 
-function AppearanceSettings({ paneTheme, onTogglePaneTheme, chatFontSize, onChangeChatFontSize }) {
+function AppearanceSettings({ paneTheme, onTogglePaneTheme, chatFontSize, onChangeChatFontSize, showCredits, onChangeShowCredits }) {
   const [goalMax, setGoalMaxState] = useState(() => localStorage.getItem('goal-max-iterations') || '')
 
   const saveGoalMax = (v) => {
@@ -622,6 +622,25 @@ function AppearanceSettings({ paneTheme, onTogglePaneTheme, chatFontSize, onChan
             ))}
           </div>
         </div>
+      )}
+      {onChangeShowCredits && (
+        <>
+          <div className="settings-row">
+            <span className="settings-label">Credits in the sidebar</span>
+            <button
+              className={`settings-toggle ${showCredits ? 'on' : 'off'}`}
+              onClick={() => onChangeShowCredits(!showCredits)}
+              aria-pressed={!!showCredits}
+              title="Show today, the last 7 days and the month above the sidebar footer (default: off)">
+              {showCredits ? 'on' : 'off'}
+            </button>
+          </div>
+          <p className="cleanup-hint">
+            Off by default. A meter on screen while you work pulls attention to the cost
+            and away from the task. Stats has a weekly review instead: credits per week,
+            next to the sessions, commits and experiments of the same week.
+          </p>
+        </>
       )}
       <h3 className="settings-title">/goal defaults</h3>
       <p className="cleanup-hint">
@@ -2568,7 +2587,7 @@ function TemplatesSettings() {
   )
 }
 
-function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, onChangeChatFontSize, showHidden, onChangeShowHidden, showCrew, onChangeShowCrew, sessionViewMode, onChangeViewDefault, onClose }) {
+function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, onChangeChatFontSize, showCredits, onChangeShowCredits, showHidden, onChangeShowHidden, showCrew, onChangeShowCrew, sessionViewMode, onChangeViewDefault, onClose }) {
   const notify = useToast()
   const askConfirm = useConfirm()
   const [tab, setTab] = useState('remote')
@@ -2748,7 +2767,7 @@ function SettingsPanel({ options, paneTheme, onTogglePaneTheme, chatFontSize, on
             button, no picker: handing off is a decision you make once, not per session.
           </p>
           <ProfileSettings />
-          <AppearanceSettings paneTheme={paneTheme} onTogglePaneTheme={onTogglePaneTheme} chatFontSize={chatFontSize} onChangeChatFontSize={onChangeChatFontSize} />
+          <AppearanceSettings paneTheme={paneTheme} onTogglePaneTheme={onTogglePaneTheme} chatFontSize={chatFontSize} onChangeChatFontSize={onChangeChatFontSize} showCredits={showCredits} onChangeShowCredits={onChangeShowCredits} />
           <StartingFolderSettings />
           <ScreenshotsSettings />
           <UpdateSettings />

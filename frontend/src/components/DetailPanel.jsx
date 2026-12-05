@@ -125,6 +125,7 @@ class TranscriptErrorBoundary extends React.Component {
 import { useToast } from '../state/ToastContext'
 import { failText } from '../state/failure'
 import LoadError from './LoadError'
+import ExperimentStrip from './ExperimentStrip'
 import { useConfirm } from '../state/ConfirmContext'
 import { useSessions } from '../state/SessionsContext'
 import Markdown from './Markdown'
@@ -723,12 +724,19 @@ function ExpandableMarkdown({ text }) {
   )
 }
 
+// Context use, shown only once it asks for action (roadmap 2b). From 25 % it
+// turned amber on almost every session and read like a fuel gauge during the
+// work. kiro-cli has no compaction threshold to follow (`kiro-cli settings
+// list` offers only chat.enableContextUsageIndicator), so the chip appears at
+// 70 % with the /compact offer and turns red at 85 %. The right pane still
+// shows the exact figure for anyone who looks.
+const CTX_SHOW = 70
+const CTX_WARN = 85
 function ContextPct({ pct, onCompact }) {
   if (!pct) return null
   const n = parseFloat(pct)
-  let cls = 'detail-context-pct'
-  if (n >= 50) cls += ' ctx-warn'
-  else if (n >= 25) cls += ' ctx-medium'
+  if (!(n >= CTX_SHOW)) return null
+  const cls = `detail-context-pct ${n >= CTX_WARN ? 'ctx-warn' : 'ctx-medium'}`
   return (
     <span className={cls}
           data-tooltip={onCompact ? 'Compact?' : `Context: ${pct}`}
@@ -738,7 +746,7 @@ function ContextPct({ pct, onCompact }) {
           tabIndex={onCompact ? 0 : undefined}
           onKeyDown={onCompact ? (e) => { if (e.key === 'Enter' || e.key === ' ') onCompact() } : undefined}
           style={onCompact ? { cursor: 'pointer' } : {}}>
-      ◔ {pct}{n >= 50 ? ' · compact?' : ''}
+      ◔ {pct}{onCompact ? ' · compact?' : ''}
     </span>
   )
 }
@@ -3376,6 +3384,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
       {/* Composer lives with the output it belongs to, so reading and replying
           happen in one place. */}
       <div className="detail-footer">
+      <ExperimentStrip key={session.id} session={session} />
       <div className="composer">
         {canSend ? (
           <>

@@ -40,6 +40,8 @@ from . import tmux_manager as tmux
 from . import v3 as v3mod
 from . import usage as usage_mod
 from . import remote_usage
+from . import experiments
+from . import review as review_mod
 from . import workspace
 from .cache import LruCache, cached_json, metadata_json
 from .logs import rotate_if_big
@@ -1991,6 +1993,9 @@ def _ownership_fields(session_id: str) -> dict:
         "kiro_profile": profile,
         "kiro_profile_arn": o.get("kiro_profile_arn", ""),
         "profile_verified": profile_verified,
+        # Experiment brief (roadmap 2b): the brief only. Credits are shown when
+        # the user finishes the experiment, not while it runs.
+        "experiment": experiments.public(session_id),
     }
 
 
@@ -6794,6 +6799,29 @@ def rename_session(session_id: str, payload: dict):
         return {"error": str(e)}
 
 
+def _when_session_known(session_id: str, nonce: str, fn, timeout: float = 30.0) -> None:
+    """Call fn(session id) on a thread once a spawned session has its kiro id.
+    The resolver keeps the dispatch nonce on the managed entry, so the match
+    is exact even when several sessions start at once."""
+    if session_id:
+        fn(session_id)
+        return
+    if not nonce:
+        return
+
+    def run():
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            managed = tmux.load_state().get("managed", {})
+            sid = next((k for k, e in managed.items() if (e or {}).get("nonce") == nonce), None)
+            if sid:
+                fn(sid)
+                return
+            time.sleep(0.5)
+
+    threading.Thread(target=run, daemon=True, name="session-known").start()
+
+
 @app.post("/api/dispatch")
 def dispatch_task(payload: dict):
     """Start a new kiro-cli session under tmux with an initial task."""
@@ -6897,6 +6925,11 @@ def dispatch_task(payload: dict):
     # For V3 sessions, start an ACP observation side-channel. Uses the same
     # nonce→session_id wait pattern as _tag_profile above. A failed attach is
     # non-fatal — tmux is still the source of truth; ACP is best-effort events.
+    brief = experiments.clean_brief(payload.get("experiment"))
+    if brief:
+        _when_session_known(session_id, nonce,
+                            lambda sid: experiments.save_brief(sid, brief, cwd=cwd))
+
     engine = (payload.get("engine") or "").strip()
     if engine == "v3":
         def _attach_observer(sid: str, nonce_: str, cwd_: str) -> None:
@@ -10748,12 +10781,7 @@ def get_usage_detail():
     last30 = [(first + timedelta(days=i)).isoformat() for i in range(30)]
     projects: dict[str, dict] = {}
     for cwd, credits in usage_mod.per_cwd(first.isoformat()).items():
-        host, _, remote_cwd = cwd.partition(":") if cwd.startswith(tuple(
-            h["host"] + ":" for h in hosts)) else ("", "", "")
-        if host:
-            name, folder = f"{host}: {Path(remote_cwd).name or remote_cwd or 'unknown folder'}", None
-        else:
-            name, folder = _project_of(cwd) if cwd else (None, None)
+        name, folder = _usage_project(cwd, hosts)
         name = name or "Unknown folder"
         p = projects.setdefault(name, {"name": name, "cwd": folder or "", "credits": 0.0})
         p["credits"] += credits
@@ -10770,6 +10798,117 @@ def get_usage_detail():
             usage_mod.per_model(first.isoformat()).items(), key=lambda kv: kv[1], reverse=True)],
         "by_machine": _usage_by_machine(first.isoformat(), hosts),
     }
+
+
+def _usage_project(cwd: str, hosts: list[dict]) -> tuple[str | None, str | None]:
+    """(project name, project folder) of a session folder for the credit
+    tables. Folders mirrored from another machine read ``host: folder`` and
+    have no local folder to open."""
+    host, _, remote_cwd = cwd.partition(":") if cwd.startswith(tuple(
+        h["host"] + ":" for h in hosts)) else ("", "", "")
+    if host:
+        return f"{host}: {Path(remote_cwd).name or remote_cwd or 'unknown folder'}", None
+    return _project_of(cwd) if cwd else (None, None)
+
+
+# --- Weekly review and experiments (roadmap 2b) ---
+# Credits are reviewed once a week next to what came out of them, instead of a
+# meter that is on screen during the work (backend/review.py). One computed
+# review serves all callers for REVIEW_MAX_AGE; git logs are cached longer.
+experiments.FILE = STATE_DIR / "experiments.json"
+REVIEW_MAX_AGE = 120
+_review_result: dict = {}
+_review_lock = threading.Lock()
+
+
+def _experiment_rows(per_session: dict[str, float]) -> list[dict]:
+    """Every brief, newest first, with the credits its session used."""
+    rows = []
+    for sid, e in experiments.all_briefs().items():
+        used = round(per_session.get(sid, 0.0), 2)
+        budget = e.get("budget")
+        rows.append({
+            "session_id": sid,
+            "hypothesis": e.get("hypothesis", ""),
+            "stop_rule": e.get("stop_rule", ""),
+            "show": e.get("show", ""),
+            "budget": budget,
+            "credits": used,
+            "over_budget": bool(budget) and used > budget,
+            "result": e.get("result", ""),
+            "finished": bool(e.get("finished_at")),
+            "created_at": e.get("created_at") or 0,
+            "folder": Path(e.get("cwd") or "").name,
+        })
+    rows.sort(key=lambda r: r["created_at"], reverse=True)
+    return rows
+
+
+@app.get("/api/usage/review")
+def get_usage_review():
+    """Weekly review for Stats: credits per week next to sessions, commits and
+    experiments; flagged weeks; projects ordered by what came out; machines and
+    models as plain tables; every experiment brief."""
+    from datetime import date
+    with _review_lock:
+        if _review_result.get("data") and time.time() - _review_result.get("ts", 0) < REVIEW_MAX_AGE:
+            return _review_result["data"]
+    _usage_days()  # refreshes the per-file cache the review reads
+    hosts = _remote_hosts()
+    today = date.today()
+    starts = review_mod.week_starts(today)
+    files = usage_mod.files_since(starts[0].isoformat())
+    local = sorted({cwd for _, cwd, _ in files if cwd and _usage_project(cwd, hosts)[1] is not None
+                    and Path(cwd).is_absolute()})
+    commits = review_mod.commits_for(local, starts[0])
+    data = review_mod.build(files, today, lambda cwd: _usage_project(cwd, hosts), commits,
+                            experiments.all_briefs().values())
+    since = data["projects_since"]
+    for p in data["projects"]:
+        p["cwd_display"] = shorten_path(p["cwd"]) if p["cwd"] else ""
+    total = sum(sum(v for d, v in days.items() if d >= since) for _, _, days in files)
+    data.update({
+        "unit": "credits",
+        "total": round(total, 2),
+        "by_model": [{"model": m, "credits": round(c, 2)} for m, c in sorted(
+            usage_mod.per_model(since).items(), key=lambda kv: kv[1], reverse=True)],
+        "by_machine": _usage_by_machine(since, hosts),
+        "experiments": _experiment_rows(usage_mod.per_session()),
+    })
+    with _review_lock:
+        _review_result.update(data=data, ts=time.time())
+    return data
+
+
+def _experiment_view(sid: str) -> dict:
+    """One brief with the credits its session used so far."""
+    _usage_days()
+    rows = [r for r in _experiment_rows(usage_mod.per_session()) if r["session_id"] == sid]
+    return rows[0] if rows else {"error": "no experiment for this session"}
+
+
+@app.get("/api/experiments/{session_id}")
+def get_experiment(session_id: str):
+    return _experiment_view(session_id)
+
+
+@app.post("/api/experiments/{session_id}")
+def save_experiment(session_id: str, payload: dict):
+    """Create or change a brief: ``{hypothesis, budget, stop_rule, show}``."""
+    if not experiments.save_brief(session_id, payload, cwd=str(payload.get("cwd") or "")):
+        return {"error": "A brief needs a hypothesis"}
+    _review_result.clear()
+    return experiments.public(session_id)
+
+
+@app.post("/api/experiments/{session_id}/result")
+def finish_experiment(session_id: str, payload: dict):
+    """Finish an experiment with a one-line result: ``{"result": "..."}``.
+    Answers with the credits used against the budget."""
+    if not experiments.save_result(session_id, payload.get("result", "")):
+        return {"error": "no experiment for this session"}
+    _review_result.clear()
+    return _experiment_view(session_id)
 
 
 def _usage_by_machine(since_day: str, hosts: list[dict]) -> list[dict]:

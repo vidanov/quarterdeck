@@ -34,7 +34,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-WINDOW_DAYS = 35
+# Nine weeks: the weekly review in Stats shows this week and the eight before
+# it (backend/review.py). It was 35 days while Stats showed daily totals only.
+WINDOW_DAYS = 63
 
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, dict[str, float]]] = {}
@@ -243,6 +245,37 @@ def per_cwd(since_day: str) -> dict[str, float]:
             if c:
                 cwd = _cwds.get(key, "")
                 out[cwd] = out.get(cwd, 0.0) + c
+    return out
+
+
+def session_id_of(key: str) -> str:
+    """Session id of a cached file: a V1 json's stem, or a V3 session's folder."""
+    p = Path(key)
+    return p.parent.name if p.name == "messages.jsonl" else p.stem
+
+
+def per_session() -> dict[str, float]:
+    """Credits per session id over the whole window, from the cache that the
+    last per_day call left."""
+    out: dict[str, float] = {}
+    with _lock:
+        for key, (_, days) in _cache.items():
+            c = sum(days.values())
+            if c:
+                sid = session_id_of(key)
+                out[sid] = out.get(sid, 0.0) + c
+    return out
+
+
+def files_since(since_day: str) -> list[tuple[str, str, dict[str, float]]]:
+    """(session id, folder, {day: credits}) for every cached file with credits
+    from *since_day* on, from the cache that the last per_day call left."""
+    out = []
+    with _lock:
+        for key, (_, days) in _cache.items():
+            d = {k: v for k, v in days.items() if k >= since_day and v}
+            if d:
+                out.append((session_id_of(key), _cwds.get(key, ""), d))
     return out
 
 

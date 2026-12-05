@@ -45,6 +45,9 @@ const fmtCredits = (n) => (n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n
 // Credits spent across every session, from what kiro-cli records per turn
 // (`/api/usage`). Kiro does not report the plan's limit locally, so this shows
 // spend, not what is left: today, this month, and a 14-day bar strip.
+// Off by default (roadmap 2b): a meter on screen during the work takes
+// attention, so credits live in the weekly review in Stats. Settings,
+// Appearance brings it back; while it is off nothing polls /api/usage.
 function UsageMeter({ onOpen }) {
   const [u, setU] = useState(null)
   const visible = usePageVisible()
@@ -87,7 +90,7 @@ export default function Sidebar({
   view, onNav, activeCount, needsYou, working, review,
   selectedId, onSelect, onNew, launcherOpen,
   onSnapshot, scanning, profileSlot, onSettings, settingsOn,
-  mobileOpen, onCloseMobile, reviewSort, onSort,
+  mobileOpen, onCloseMobile, reviewSort, onSort, showCredits = false,
 }) {
   const [showAll, setShowAll] = useState(false)
   const recent = showAll ? review : review.slice(0, RECENT_LIMIT)
@@ -185,7 +188,15 @@ export default function Sidebar({
           )}
         </div>
 
-        <UsageMeter onOpen={() => { onNav('stats'); onCloseMobile?.() }} />
+        {showCredits ? (
+          <UsageMeter onOpen={() => { onNav('stats'); onCloseMobile?.() }} />
+        ) : (
+          <button type="button" className="sb-review-link"
+                  onClick={() => { onNav('stats'); onCloseMobile?.() }}
+                  title="Credits per week, next to the sessions, commits and experiments of that week">
+            <IconChart size={14} /> Weekly review
+          </button>
+        )}
 
         <div className="sb-foot">
           <div className="sb-profile">{profileSlot}</div>

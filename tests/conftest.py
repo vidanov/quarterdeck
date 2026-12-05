@@ -48,6 +48,9 @@ _STATE_MODULES = [
     "backend.devices",
     "backend.api",   # re-exports config paths as its own module-level names
     "backend.pastes",
+    # Set by backend.api at import, so they must come after it.
+    "backend.usage",
+    "backend.experiments",
 ]
 
 _REAL_STATE_ROOT = Path.home() / ".osa-kiro"

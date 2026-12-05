@@ -862,6 +862,12 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
   const [agent, setAgent] = useState(() => localStorage.getItem('launch-agent') || '')
   const [preCommand, setPreCommand] = useState('')
   const [showPre, setShowPre] = useState(false)
+  // Experiment brief (roadmap 2b): decide before the run, review after it.
+  // Off by default; when on, the hypothesis is required to launch.
+  const [showExp, setShowExp] = useState(false)
+  const [exp, setExp] = useState({ hypothesis: '', budget: '', stop_rule: '', show: '' })
+  const setExpField = (k) => (e) => setExp(x => ({ ...x, [k]: e.target.value }))
+  const expMissing = showExp && !exp.hypothesis.trim()
   const [recording, setRecording] = useState(false)
   const [suggested, setSuggested] = useState(null)
   // The folder's model rule, shown as the "default" choice so the launch is
@@ -909,9 +915,13 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
     e.preventDefault()
     const readyAtts = launchAttachments.filter(a => !a.uploading)
     if (!task.trim() && readyAtts.length === 0) return
-    onDispatch({ task, cwd, model, effort, agent, pre_command: preCommand, attachments: readyAtts })
+    if (expMissing) return
+    const experiment = showExp ? { ...exp, budget: exp.budget ? Number(exp.budget) : null } : undefined
+    onDispatch({ task, cwd, model, effort, agent, pre_command: preCommand, attachments: readyAtts, experiment })
     setTask('')
     clearLaunchAttachments()
+    setExp({ hypothesis: '', budget: '', stop_rule: '', show: '' })
+    setShowExp(false)
   }
 
   const chooseAgent = (name) => {
@@ -1073,6 +1083,11 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
                 title="Run a shell command before kiro-cli starts">
           {showPre ? '⌄ shell' : '› shell'}
         </button>
+        <button type="button" className={`launcher-cancel${showExp ? ' active' : ''}`}
+                onClick={() => setShowExp(v => !v)} aria-expanded={showExp}
+                title="Write down the hypothesis, a budget, a stop rule and what you will show. The session runs without a meter; you review the credits when you finish it.">
+          🧪 experiment
+        </button>
         <button type="button" className={`launcher-cancel${showTemplatePicker ? ' active' : ''}`}
                 onClick={openTemplatePicker} title="Start from a saved template">
           📋 template
@@ -1082,7 +1097,8 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
           {recording ? '⏹' : '🎤'}
         </button>
         <button type="button" className="launcher-cancel" onClick={onCancel}>Cancel</button>
-        <button className="dispatch-btn" type="submit" disabled={!task.trim()}>▶ Launch</button>
+        <button className="dispatch-btn" type="submit" disabled={!task.trim() || expMissing}
+                title={expMissing ? 'An experiment needs a hypothesis' : undefined}>▶ Launch</button>
       </div>
       {recentOpen && (cwd || suggested?.path) && (
         <FolderRecentSessions
@@ -1091,6 +1107,35 @@ function NewSessionLauncher({ options, onDispatch, onCancel, initialCwd, onOpenS
           onResumeSession={onResumeSession}
           onClose={() => setRecentOpen(false)}
         />
+      )}
+      {showExp && (
+        <fieldset className="launcher-exp">
+          <legend>Experiment brief</legend>
+          <label>
+            <span>Hypothesis</span>
+            <input value={exp.hypothesis} onChange={setExpField('hypothesis')} maxLength={300}
+                   placeholder="If the agent does X, we get Y" spellCheck={false} required />
+          </label>
+          <label>
+            <span>Budget in credits</span>
+            <input type="number" min="0" step="any" inputMode="decimal" value={exp.budget}
+                   onChange={setExpField('budget')} placeholder="optional, e.g. 20" />
+          </label>
+          <label>
+            <span>Stop rule</span>
+            <input value={exp.stop_rule} onChange={setExpField('stop_rule')} maxLength={300}
+                   placeholder="Stop when … or after …" spellCheck={false} />
+          </label>
+          <label>
+            <span>What to show at the end</span>
+            <input value={exp.show} onChange={setExpField('show')} maxLength={300}
+                   placeholder="A working demo, a number, or the reason it failed" spellCheck={false} />
+          </label>
+          <p className="launcher-exp-hint">
+            The session shows no credits while it runs. Finish it from the session to see what it used
+            against the budget and write one line on what came out. A failed run with a clear lesson counts.
+          </p>
+        </fieldset>
       )}
       {showPre && (
         <input

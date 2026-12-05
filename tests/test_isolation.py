@@ -24,6 +24,10 @@ _STATE_MODULES = [
     "backend.tmux_manager",
     "backend.audit",
     "backend.devices",
+    "backend.api",
+    # Set by backend.api at import, so they must come after it.
+    "backend.usage",
+    "backend.experiments",
 ]
 
 _REAL_STATE_ROOT = Path.home() / ".osa-kiro"

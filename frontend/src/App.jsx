@@ -636,6 +636,16 @@ export default function App() {
     else localStorage.removeItem('show-working')
     settingsApi.saveSettings({ 'show-working': v ? '1' : '0' }).catch(() => {})
   }
+  // Credits in the sidebar are off by default (roadmap 2b): a meter on screen
+  // during the work takes attention. Stats has the weekly review instead.
+  const [showCredits, setShowCredits] = useState(
+    () => localStorage.getItem('show-credits') === '1')
+  const changeShowCredits = (v) => {
+    setShowCredits(v)
+    if (v) localStorage.setItem('show-credits', '1')
+    else localStorage.removeItem('show-credits')
+    settingsApi.saveSettings({ 'show-credits': v ? '1' : '0' }).catch(() => {})
+  }
   const changeControlFilter = (v) => {
     setControlFilter(v)
     localStorage.setItem('control-filter', v)
@@ -1029,6 +1039,12 @@ export default function App() {
         setShowWorking(v)
         if (v) localStorage.setItem('show-working', '1')
         else localStorage.removeItem('show-working')
+      }
+      if (d['show-credits'] !== undefined) {
+        const v = d['show-credits'] === '1'
+        setShowCredits(v)
+        if (v) localStorage.setItem('show-credits', '1')
+        else localStorage.removeItem('show-credits')
       }
       if (d['show-hidden'] !== undefined) {
         const v = d['show-hidden'] === '1'
@@ -2016,6 +2032,7 @@ export default function App() {
         onCloseMobile={() => setSidebarOpen(false)}
         reviewSort={reviewSort}
         onSort={toggleReviewSort}
+        showCredits={showCredits}
       />
 
       <div className="app-main">
@@ -2438,6 +2455,15 @@ export default function App() {
               />
             </Suspense>
           )}
+          {/* Weekly review first (roadmap 2b). It has its own fixed weeks and
+              loads on its own, so it does not wait for the session stats. */}
+          {view === 'stats' && (
+            <div className="stats-panel stats-review-panel">
+              <Suspense fallback={null}>
+                <StatsCredits onOpenFolder={(cwd) => settingsApi.openFolder(cwd).catch(err => notify(failText('Open folder', err), 'error'))} />
+              </Suspense>
+            </div>
+          )}
           {view === 'stats' && !stats && (statsErr
             ? <LoadError what="stats" onRetry={() => loadStats()} />
             : <div className="empty">Loading stats…</div>)}
@@ -2472,10 +2498,6 @@ export default function App() {
                   <div className="stat-label">Messages (recent 100)</div>
                 </div>
               </div>
-
-              <Suspense fallback={null}>
-                <StatsCredits onOpenFolder={(cwd) => settingsApi.openFolder(cwd).catch(err => notify(failText('Open folder', err), 'error'))} />
-              </Suspense>
 
               <div className="stats-section">
                 <h3 className="stats-title">Top Projects (by messages)</h3>
@@ -2661,7 +2683,7 @@ export default function App() {
           )}
           {view === 'settings' && (
             <Suspense fallback={viewLoading}>
-              <SettingsPanel options={options} paneTheme={paneTheme} onTogglePaneTheme={togglePaneTheme} chatFontSize={chatFontSize} onChangeChatFontSize={changeChatFontSize} showHidden={showHidden} onChangeShowHidden={changeShowHidden} showCrew={showCrew} onChangeShowCrew={changeShowCrew} sessionViewMode={sessionViewMode} onChangeViewDefault={handleChangeViewDefault} />
+              <SettingsPanel options={options} paneTheme={paneTheme} onTogglePaneTheme={togglePaneTheme} chatFontSize={chatFontSize} onChangeChatFontSize={changeChatFontSize} showCredits={showCredits} onChangeShowCredits={changeShowCredits} showHidden={showHidden} onChangeShowHidden={changeShowHidden} showCrew={showCrew} onChangeShowCrew={changeShowCrew} sessionViewMode={sessionViewMode} onChangeViewDefault={handleChangeViewDefault} />
             </Suspense>
           )}
           {view === 'stacks' && (
