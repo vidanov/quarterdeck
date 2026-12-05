@@ -38,6 +38,15 @@ class DockBadge:
             return {"ok": True, "skipped": "native dock unavailable"}
         return {"ok": True, "via": "dock-tile"}
 
+    def state(self):
+        """What the event stream reports: {"native": False} without a native
+        Dock, else the label last applied to the tile ("" for none; None until
+        the first one lands)."""
+        with self._lock:
+            if self._schedule is None:
+                return {"native": False}
+            return {"native": True, "label": self._applied}
+
     def _disable(self):
         with self._lock:
             self._schedule = None

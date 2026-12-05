@@ -206,6 +206,14 @@ def start_backend(port: int):
 def stop_backend():
     """Signal uvicorn to shut down gracefully so the socket is released."""
     if _uvicorn_server is not None:
+        # Open event streams first: uvicorn's graceful shutdown waits for
+        # every open response, and a stream never ends by itself. This server
+        # runs on a thread, so uvicorn's own signal hook never fires here.
+        try:
+            from backend.api import _events_hub
+            _events_hub.close()
+        except Exception:
+            pass
         _uvicorn_server.should_exit = True
 
 

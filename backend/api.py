@@ -31,6 +31,7 @@ from . import side_chat
 from . import corrections
 from . import delivery
 from . import duration
+from . import events as _events
 from . import kiro_oidc
 from . import ownership
 from . import pastes as paste_store
@@ -2243,13 +2244,18 @@ def _refresh_sessions_cache(background: bool = False):
 # The scan forks tmux for every managed session and stats every lock file. It
 # ran every 2.5 s for as long as the process lived, whether or not anything was
 # reading the list. It now pauses once no client has asked for the list for
-# _SESSIONS_IDLE_AFTER seconds, and the next poll wakes it. A hidden window
-# still polls every 10 s (the Dock badge comes from that poll), so this only
-# stops a backend nobody is looking at.
+# _SESSIONS_IDLE_AFTER seconds and no event stream is open, and the next poll
+# or stream wakes it. While every open stream's page is hidden and nobody
+# polls, it runs every _SESSIONS_HIDDEN_INTERVAL instead: the Dock badge still
+# follows the list, but nobody is watching it change by the second.
 _SESSIONS_IDLE_AFTER = 30.0
+_SESSIONS_HIDDEN_INTERVAL = 10.0
 _sessions_last_poll = time.time()  # import time: the warm-up scans run before any poll
 _sessions_scanning = threading.Event()
 _sessions_scanning.set()
+# Cuts the wait between two scans short: a page became visible, or a stream
+# opened. Without it a page shown after a hidden stretch waited up to 10 s.
+_sessions_wake = threading.Event()
 
 
 def _note_sessions_poll() -> None:
@@ -2260,18 +2266,35 @@ def _note_sessions_poll() -> None:
         _sessions_scanning.set()
 
 
+def _polled_recently() -> bool:
+    return time.time() - _sessions_last_poll < _SESSIONS_IDLE_AFTER
+
+
 def _sessions_idle() -> bool:
-    return time.time() - _sessions_last_poll >= _SESSIONS_IDLE_AFTER
+    return not _polled_recently() and _events_hub.demand() is None
+
+
+def _sessions_scan_interval() -> float:
+    if not _polled_recently() and _events_hub.demand() == "hidden":
+        return _SESSIONS_HIDDEN_INTERVAL
+    return _SESSIONS_BG_INTERVAL
+
+
+def _on_events_demand() -> None:
+    """A stream opened or closed: rescan now at the pace it calls for."""
+    _sessions_scanning.set()
+    _sessions_wake.set()
 
 
 def _sessions_bg_refresh(initial_delay: float = 3.0,
                          stop: threading.Event | None = None) -> None:
-    """Background thread: refresh the sessions cache every ~2 seconds.
+    """Background thread: refresh the sessions cache every 2.5 s (10 s while
+    only hidden pages listen).
 
     Runs independently of HTTP requests so the cache is always warm and
     request handlers return the cached result instantly without competing for
-    thread pool capacity with the expensive scan. Sleeps while nobody polls.
-    `stop` ends the loop; only tests pass it.
+    thread pool capacity with the expensive scan. Sleeps while nobody polls
+    or listens. `stop` ends the loop; only tests pass it.
     """
     import time as _time
     # Initial delay: let startup complete before first scan.
@@ -2292,7 +2315,8 @@ def _sessions_bg_refresh(initial_delay: float = 3.0,
             if key not in reported_error:
                 reported_error.add(key)
                 print(f"[deck] sessions bg-refresh failed: {key}", file=sys.stderr)
-        _time.sleep(_SESSIONS_BG_INTERVAL)
+        _sessions_wake.wait(_sessions_scan_interval())
+        _sessions_wake.clear()
 
 
 @app.get("/api/sessions")
@@ -2325,14 +2349,139 @@ def list_sessions(show_hidden: bool = False):
                                 status_code=503, headers={"Retry-After": "2"})
     if show_hidden:
         return result
-    # Filter out sessions matching hidden title prefixes
-    settings = _load_settings()
-    prefixes = settings.get("hidden-title-prefixes", ["You are Bosun"])
+    return _without_hidden_titles(result)
+
+
+def _hidden_title_prefixes() -> tuple:
+    # Read-only and called twice a second by the event stream: the shared
+    # parse, not _load_settings' copy.
+    settings = cached_json(SETTINGS_FILE, {}, copy=False)
+    if not isinstance(settings, dict):
+        return ()
+    return tuple(settings.get("hidden-title-prefixes", ["You are Bosun"]) or ())
+
+
+def _without_hidden_titles(result: dict, prefixes: tuple | None = None) -> dict:
+    """The list without sessions whose title starts with a hidden prefix."""
+    if prefixes is None:
+        prefixes = _hidden_title_prefixes()
     if not prefixes:
         return result
     filtered = [s for s in result.get("sessions", [])
                 if not any(s.get("title", "").startswith(p) for p in prefixes)]
     return {"sessions": filtered}
+
+
+# --- Event stream (roadmap 1b, "Push instead of poll") ---
+#
+# The sources run on the hub's producer thread every 0.5 s while a page
+# listens. Each hands back the same object while nothing changed, so the hub
+# skips encoding it; see backend/events.py.
+
+class _SessionsSource:
+    """The cached list as the stream sends it: all sessions, or without the
+    hidden titles. Never scans on the producer thread; a cold or invalidated
+    cache asks the background refresh for a scan and sends nothing yet. An
+    old list is left to the background loop, which sets the pace (10 s while
+    only hidden pages listen); asking here on the poll TTL made it 5 s."""
+
+    def __init__(self, show_hidden: bool) -> None:
+        self.show_hidden = show_hidden
+        self._key = None
+        self._value = None
+
+    def __call__(self):
+        with _sessions_cache_lock:
+            data = _sessions_cache["data"]
+            usable = data is not None and _sessions_cache["dir"] == str(SESSIONS_DIR)
+        if not usable:
+            _refresh_sessions_cache(background=True)
+            return _events.SKIP
+        key = (id(data), None if self.show_hidden else _hidden_title_prefixes())
+        if key != self._key:
+            self._key = key
+            self._value = data if self.show_hidden else _without_hidden_titles(data, key[1])
+        return self._value
+
+
+class _ApprovalsSource:
+    """Held tool calls, read again when the folder changes and every 5 s.
+
+    `pending_approvals` also applies deny patterns and trust windows to new
+    requests, which used to happen on each /api/approvals poll; the periodic
+    read keeps that going for a pattern added while a request waits. The sweep
+    of expired requests runs at that pace too.
+    """
+
+    FULL_READ_EVERY = 5.0
+
+    def __init__(self) -> None:
+        self._sig = None
+        self._at = 0.0
+        self._value = None
+
+    def __call__(self):
+        try:
+            st = tmux.APPROVALS_DIR.stat()
+            sig = (st.st_ino, st.st_mtime_ns)
+        except OSError:
+            sig = None
+        now = time.time()
+        if self._value is not None and sig == self._sig and now - self._at < self.FULL_READ_EVERY:
+            return self._value
+        tmux.sweep_approvals(ttl=tmux.APPROVAL_TIMEOUT)
+        approvals = tmux.pending_approvals()
+        try:  # what the sweep and the read just changed is not news
+            st = tmux.APPROVALS_DIR.stat()
+            self._sig = (st.st_ino, st.st_mtime_ns)
+        except OSError:
+            self._sig = None
+        self._at = now
+        value = {"approvals": approvals}
+        if value != self._value:
+            self._value = value
+        return self._value
+
+
+def _badge_source():
+    """The label on the Dock tile now, or None without a native Dock (dev and
+    headless servers). The page compares it with its own count and posts the
+    count again when they differ, which replaces the 5 s re-post it used to
+    send to catch a tile left stale by a restart."""
+    from .dock_badge import badge
+    return badge.state()
+
+
+_events_hub = _events.EventHub(
+    {
+        "sessions": _SessionsSource(show_hidden=False),
+        "sessions_all": _SessionsSource(show_hidden=True),
+        "approvals": _ApprovalsSource(),
+        "badge": _badge_source,
+    },
+    on_demand=_on_events_demand,
+)
+_events.close_on_server_exit(_events_hub)
+
+
+@app.get("/api/events")
+async def events_stream(show_hidden: bool = False, visible: bool = True):
+    """Server-sent events for the page: `sessions`, `approvals` and `badge`.
+
+    Each event carries the same JSON as /api/sessions, /api/approvals and the
+    Dock tile's label. A topic is sent when the stream opens and again when
+    it changes; a comment line every 15 s keeps idle connections open.
+    `visible=false` says the page is hidden; while every open stream says so
+    and nobody polls, the session scan runs every 10 s instead of 2.5 s.
+    Auth is the middleware's, as for any route: the local token or the
+    device cookie. Not gzipped: the gzip middleware passes event streams through.
+    """
+    topics = ("sessions_all" if show_hidden else "sessions", "approvals", "badge")
+    return StreamingResponse(
+        _events_hub.stream(topics, visible=visible),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # `dir` for the same reason the sessions cache carries one: a listing of one

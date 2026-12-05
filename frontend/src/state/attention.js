@@ -73,3 +73,8 @@ export function dockBadgeCount(attentionEntries) {
     a.needs && (s.status === 'awaiting-approval' || s.status === 'error')
   ).length
 }
+
+// The tile's text for a count, as POST /api/badge writes it: blank for 0.
+export function badgeLabel(count) {
+  return count > 999 ? '999+' : count ? String(count) : ''
+}

@@ -40,7 +40,8 @@ import { useToast } from './state/ToastContext'
 import { useConfirm, useConfirmPending } from './state/ConfirmContext'
 import { useSessions } from './state/SessionsContext'
 import { useApprovals } from './state/ApprovalsContext'
-import { partitionByAttention, dockBadgeCount } from './state/attention'
+import * as events from './state/eventStream'
+import { partitionByAttention, dockBadgeCount, badgeLabel } from './state/attention'
 import { failText, partialFailText } from './state/failure'
 import LoadError from './components/LoadError'
 import DetailPanel from './components/DetailPanel'
@@ -62,6 +63,14 @@ import { useProfiles } from './hooks/useProfiles'
 import { usePageVisible } from './hooks/usePageVisible'
 import { usePasteAttachments } from './hooks/usePasteAttachments'
 import { timeAgo, showPath, STATUS_CONFIG, CONTROL_NAMES, isBlocked, matchesStatusFilter, loadHistoryFromPrefs } from './utils'
+
+// Re-asserts the Dock badge; the backend skips an unchanged label.
+function postBadge(count) {
+  return fetch('/api/badge', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ count }),
+  }).catch(() => {})
+}
 
 const SB_MIN_W = 200
 const SB_MAX_W = 420
@@ -1905,19 +1914,31 @@ export default function App() {
   // and costs nothing.
   //
   // While the window is hidden the heartbeat stops. The session list and
-  // approvals keep their slow hidden poll, so a change in the count still
-  // re-runs this effect and is pushed at once; showing the window pushes again.
+  // approvals still arrive (pushed, or by the slow hidden poll), so a change
+  // in the count still re-runs this effect and is pushed at once; showing the
+  // window pushes again.
+  //
+  // While the event stream is live the heartbeat is skipped: the stream
+  // reports the tile's label instead (the effect below), and a mismatch is
+  // put right as soon as it shows, a backend restart included.
+  const badgeCountRef = useRef(badgeCount)
+  badgeCountRef.current = badgeCount
   useEffect(() => {
     const count = badgeCount
-    const push = () => fetch('/api/badge', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ count }),
-    }).catch(() => {})
+    const push = () => postBadge(count)
     push()
     if (!pageVisible) return
-    const beat = setInterval(push, 5000)
+    const beat = setInterval(() => { if (!events.streamLive()) push() }, 5000)
     return () => clearInterval(beat)
   }, [badgeCount, pageVisible])
+
+  // The label on the Dock tile, as the server last applied it. Without a
+  // native Dock (dev, headless) it says so and there is nothing to correct.
+  useEffect(() => events.subscribe('badge', tile => {
+    if (!tile || !tile.native) return
+    const count = badgeCountRef.current
+    if (tile.label !== badgeLabel(count)) postBadge(count)
+  }), [])
 
   // Back / forward, as in a browser or the Claude app. A step is a place:
   // a view, or a session open in it. Ghost and pending ids of a chat still
