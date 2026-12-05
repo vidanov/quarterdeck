@@ -13,6 +13,7 @@
 // (the server sends every topic when a stream opens).
 
 const STALE_MS = 40000       // the server sends a comment every 15 s
+const CONNECT_MS = 10000     // the stream's headers come at once, before any data
 const RETRY_FIRST_MS = 1000
 const RETRY_MAX_MS = 30000
 
@@ -84,13 +85,16 @@ async function connect() {
   // No bytes for STALE_MS: the connection is dead without having said so
   // (a Mac waking from sleep, a phone back from the lock screen).
   let stale = null
-  const armStale = () => {
+  const armStale = (ms = STALE_MS) => {
     clearTimeout(stale)
-    stale = setTimeout(() => ctrl.abort('stale'), STALE_MS)
+    stale = setTimeout(() => ctrl.abort('stale'), ms)
   }
   const params = new URLSearchParams({ visible: hidden() ? 'false' : 'true' })
   if (showHidden) params.set('show_hidden', 'true')
   try {
+    // Armed before the request too: a reconnect keeps the status 'live', so
+    // a request that never answers would otherwise leave the polls asleep.
+    armStale(CONNECT_MS)
     const res = await fetch(`/api/events?${params}`, {
       signal: ctrl.signal, cache: 'no-store', headers: { Accept: 'text/event-stream' },
     })

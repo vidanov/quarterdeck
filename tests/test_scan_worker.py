@@ -105,7 +105,7 @@ def test_a_dead_worker_is_started_again(worker_env):
                 second = worker.call("ping", timeout=30)["pid"]
                 if second != first:
                     break
-            except scan_worker.WorkerUnavailable:
+            except (scan_worker.WorkerUnavailable, scan_worker.WorkerLost):
                 time.sleep(0.05)
         assert second and second != first
     finally:
@@ -121,6 +121,45 @@ def test_gives_up_after_repeated_deaths_and_hands_the_work_back():
     assert not worker.available
     with pytest.raises(scan_worker.WorkerUnavailable):
         worker.call("ping", timeout=5)
+
+
+def test_a_job_whose_worker_dies_is_lost_not_handed_back():
+    # Reads one request, then exits without a reply.
+    argv = [sys.executable, "-c", "import sys; sys.stdin.readline(); sys.exit(3)"]
+    worker = scan_worker.ScanWorker(argv, restart_delay=lambda n: 30)
+    try:
+        with pytest.raises(scan_worker.WorkerLost, match="died during ping"):
+            worker.call("ping", timeout=20)
+    finally:
+        worker.stop()
+
+
+def test_a_call_while_stopping_is_lost(worker_env):
+    worker = scan_worker.ScanWorker(env=worker_env)
+    worker.call("ping", timeout=30)
+    worker.stop()
+    with pytest.raises(scan_worker.WorkerLost, match="stopping"):
+        worker.call("search", timeout=5)
+
+
+class _EndedProc:
+    stdout = ()
+    returncode = 0
+
+    def wait(self):
+        return 0
+
+
+def test_an_ending_process_fails_only_its_own_requests():
+    worker = scan_worker.ScanWorker([sys.executable, "-c", "pass"])
+    worker._stopping = True  # no restart from the reader below
+    old, new = _EndedProc(), object()
+    old_call, new_call = scan_worker._Pending(), scan_worker._Pending()
+    worker._pending = {1: (old, old_call), 2: (new, new_call)}
+    worker._read(old)
+    assert old_call.done.is_set() and old_call.reply is None
+    assert not new_call.done.is_set(), "a request to the next process waits for it"
+    assert list(worker._pending) == [2]
 
 
 def test_cannot_start_means_unavailable():
@@ -167,6 +206,7 @@ def test_projects_come_from_the_worker_file(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("error", [scan_worker.WorkerUnavailable("gone"),
+                                   scan_worker.WorkerLost("died"),
                                    TimeoutError("slow"), RuntimeError("failed")])
 def test_projects_fall_back_to_the_server(monkeypatch, error):
     def fail(params):
@@ -213,6 +253,46 @@ def test_reader_follows_the_file_and_keeps_its_own_records(tmp_path):
     writer.checkpoint()  # a reload that does not have s2 yet
     assert reader.get("s1")[0]["agent"] == "b"
     assert reader.get("s2")[0]["agent"] == "mine", "kept until the writer has it"
+
+
+def test_a_restarted_writer_keeps_the_file_complete_during_its_pass(tmp_path):
+    (tmp_path / "d.jsonl").write_text(json.dumps(_rec("s1", 1)) + "\n")
+    first = DeliveryIndex(tmp_path)
+    first.scan_file(tmp_path / "d.jsonl")
+    first.ready = True
+    first.checkpoint(force=True)
+
+    again = DeliveryIndex(tmp_path)  # the worker started again
+    again.load()
+    assert not again.ready
+    again.add(_rec("s2", 2))
+    again.checkpoint()  # a mid-pass checkpoint
+    saved = json.loads(again.cache.read_text())
+    assert saved["complete"] is True and "s2" in saved["records"]
+
+
+def test_reader_never_shows_its_own_record_missing_across_a_reload(tmp_path):
+    writer, reader = DeliveryIndex(tmp_path), DeliveryIndex(tmp_path)
+    reader.follow()
+    writer.ready = True
+    writer.checkpoint(force=True)
+    reader.get("x")
+    reader.add(_rec("mine", 5, agent="m"))
+    seen = []
+    real_merge = DeliveryIndex._merge
+
+    def watch(records, record):
+        # Called while the reload builds the new dict: the live one must
+        # still hold the record.
+        seen.append("mine" in reader.records)
+        return real_merge(records, record)
+
+    time.sleep(0.01)
+    writer.add(_rec("other", 6))
+    writer.checkpoint()
+    reader._merge = watch
+    assert reader.get("mine")[0]["agent"] == "m"
+    assert seen and all(seen)
 
 
 def test_writer_marks_the_file_complete_after_the_first_pass(tmp_path):

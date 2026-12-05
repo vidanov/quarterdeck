@@ -49,6 +49,26 @@ def test_equal_new_object_is_not_resent():
     asyncio.run(scenario())
 
 
+def test_changes_on_other_topics_do_not_hold_back_the_keepalive():
+    ticks = iter(range(10**6))
+    hub = events.EventHub({"quiet": lambda: 1, "busy": lambda: next(ticks)},
+                          tick=0.01, keepalive=0.3)
+
+    async def scenario():
+        busy = hub.stream(["busy"])  # keeps the producer publishing "busy"
+        await _take(busy, 2)
+        quiet = hub.stream(["quiet"])
+        await _take(quiet, 2)
+        started = time.monotonic()
+        (nxt,) = await _take(quiet, 1, timeout=1.5)
+        assert nxt.startswith(": keepalive")
+        assert time.monotonic() - started < 0.6, "woken every tick, still on time"
+        await quiet.aclose()
+        await busy.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_skip_sends_nothing_until_the_source_has_a_value():
     state = {"ready": False}
     hub = events.EventHub({"a": lambda: {"x": 1} if state["ready"] else events.SKIP}, tick=0.01)
@@ -78,6 +98,21 @@ def test_a_failing_source_does_not_stop_the_others(capsys):
 
     asyncio.run(scenario())
     assert "bad source failed" in capsys.readouterr().err
+
+
+def test_values_json_cannot_encode_go_out_as_fastapi_sends_them():
+    import datetime
+    from pathlib import Path
+    when = datetime.datetime(2026, 12, 5, 21, 0)
+    hub = events.EventHub({"a": lambda: {"at": when, "p": Path("/x")}}, tick=0.01)
+
+    async def scenario():
+        gen = hub.stream(["a"])
+        _, first = await _take(gen, 2)
+        assert first == 'event: a\ndata: {"at":"2026-12-05T21:00:00","p":"/x"}\n\n'
+        await gen.aclose()
+
+    asyncio.run(scenario())
 
 
 def test_close_ends_every_stream():

@@ -35,6 +35,17 @@ KEEPALIVE = 15.0    # a comment line this often, so a dead stream is noticed
 SKIP = object()
 
 
+def _encode_other(obj):
+    """What FastAPI would send for a value json cannot encode (a datetime, a
+    Path). The routes go through FastAPI's encoder; a topic that raised here
+    instead would never be sent while the page's polls wait on the stream."""
+    try:
+        from fastapi.encoders import jsonable_encoder
+        return jsonable_encoder(obj)
+    except Exception:
+        return str(obj)
+
+
 class _Listener:
     __slots__ = ("loop", "event", "visible")
 
@@ -146,7 +157,7 @@ class EventHub:
             if value is SKIP or (topic in self._raw and value is self._raw[topic]):
                 continue
             self._raw[topic] = value
-            text = json.dumps(value, separators=(",", ":"))
+            text = json.dumps(value, separators=(",", ":"), default=_encode_other)
             with self._lock:
                 old = self._values.get(topic)
                 if old is not None and old[1] == text:
@@ -175,11 +186,13 @@ class EventHub:
         """
         topics = tuple(topics)
         event = asyncio.Event()
-        key = self._add(_Listener(asyncio.get_running_loop(), event, visible))
+        loop = asyncio.get_running_loop()
+        key = self._add(_Listener(loop, event, visible))
         sent: dict[str, int] = {}
         try:
             hello = json.dumps({"boot": self.boot, "topics": list(topics)})
             yield f"retry: 3000\nevent: hello\ndata: {hello}\n\n"
+            last_write = loop.time()
             while True:
                 event.clear()  # before the read: a change after it sets it again
                 with self._lock:
@@ -191,10 +204,20 @@ class EventHub:
                     for t, (version, _) in fresh:
                         sent[t] = version
                     yield "".join(f"event: {t}\ndata: {text}\n\n" for t, (_, text) in fresh)
-                try:
-                    await asyncio.wait_for(event.wait(), self._keepalive)
-                except asyncio.TimeoutError:
+                    last_write = loop.time()
+                # Counted from the last write, not from the last wake: a change
+                # to a topic this stream does not carry wakes it too, and a
+                # fresh 15 s on each wake starved the keepalive, so the page
+                # took the quiet stream for dead every 40 s.
+                quiet = self._keepalive - (loop.time() - last_write)
+                if quiet <= 0:
                     yield ": keepalive\n\n"
+                    last_write = loop.time()
+                    continue
+                try:
+                    await asyncio.wait_for(event.wait(), quiet)
+                except asyncio.TimeoutError:
+                    pass
         finally:
             self._remove(key)
 

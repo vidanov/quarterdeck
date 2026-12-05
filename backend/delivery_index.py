@@ -66,29 +66,39 @@ class DeliveryIndex:
                 records[sid] = {'static': entry.get('static') or {},
                                 'probes': dict(entry.get('probes') or {})}
         with self.lock:
+            # This process's own records go into the new dict before it is
+            # swapped in, so no get() sees them missing in between; and under
+            # the same lock add() appends to _local, so none falls between
+            # this snapshot and the swap.
+            for record in self._local:
+                self._merge(records, record)
             self.records = records
             self.ready = complete
-            local = list(self._local)
-        for record in local:
-            self.add(record, remember=False)
+
+    @staticmethod
+    def _merge(records, record):
+        """Put one record into `records`; True when that changed it."""
+        sid = record.get('session_id')
+        entry = records.setdefault(sid, {'static': {}, 'probes': {}})
+        if record.get('method') == 'static_inference':
+            if record.get('ts', 0) >= entry['static'].get('ts', 0) and entry['static'] != record:
+                entry['static'] = record
+                return True
+        elif record.get('method') == 'probe_echo':
+            key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+            if key not in entry['probes']:
+                entry['probes'][key] = record
+                return True
+        return False
 
     def add(self, record, remember=True):
-        sid = record.get('session_id')
-        if not isinstance(sid, str):
+        if not isinstance(record.get('session_id'), str):
             return
-        if self.following and remember:
-            self._local.append(record)
         with self.lock:
-            entry = self.records.setdefault(sid, {'static': {}, 'probes': {}})
-            if record.get('method') == 'static_inference':
-                if record.get('ts', 0) >= entry['static'].get('ts', 0) and entry['static'] != record:
-                    entry['static'] = record
-                    self.dirty = True
-            elif record.get('method') == 'probe_echo':
-                key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
-                if key not in entry['probes']:
-                    entry['probes'][key] = record
-                    self.dirty = True
+            if self.following and remember:
+                self._local.append(record)
+            if self._merge(self.records, record):
+                self.dirty = True
 
     def get(self, sid):
         if self.following:
@@ -124,7 +134,10 @@ class DeliveryIndex:
         with self.lock:
             if not (self.dirty or force):
                 return False
-            complete = self.ready
+            # A restarted writer is not ready until its first pass ends, but
+            # the file it loaded already held a full pass: the checkpoints of
+            # that pass must not tell the reader the index is incomplete.
+            complete = self.ready or self.file_complete
             body = json.dumps({'version': 1, 'records': self.records, 'offsets': self.offsets,
                                'complete': complete})
             # Cleared with the snapshot rather than after the write, so a

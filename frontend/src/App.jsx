@@ -1920,7 +1920,7 @@ export default function App() {
   //
   // While the event stream is live the heartbeat is skipped: the stream
   // reports the tile's label instead (the effect below), and a mismatch is
-  // put right as soon as it shows, a backend restart included.
+  // put right once per connection, a backend restart included.
   const badgeCountRef = useRef(badgeCount)
   badgeCountRef.current = badgeCount
   useEffect(() => {
@@ -1934,11 +1934,22 @@ export default function App() {
 
   // The label on the Dock tile, as the server last applied it. Without a
   // native Dock (dev, headless) it says so and there is nothing to correct.
-  useEffect(() => events.subscribe('badge', tile => {
-    if (!tile || !tile.native) return
-    const count = badgeCountRef.current
-    if (tile.label !== badgeLabel(count)) postBadge(count)
-  }), [])
+  // Checked once per connection, on the first label after `hello`: two pages
+  // whose counts differ (the app window and the phone) would otherwise each
+  // put the tile back to their own count on every label the other set. A
+  // change in this page's own count still posts through the effect above.
+  useEffect(() => {
+    let check = false
+    const offHello = events.subscribe('hello', () => { check = true })
+    const offBadge = events.subscribe('badge', tile => {
+      if (!check) return
+      check = false
+      if (!tile || !tile.native) return
+      const count = badgeCountRef.current
+      if (tile.label !== badgeLabel(count)) postBadge(count)
+    })
+    return () => { offHello(); offBadge() }
+  }, [])
 
   // Back / forward, as in a browser or the Claude app. A step is a place:
   // a view, or a session open in it. Ghost and pending ids of a chat still

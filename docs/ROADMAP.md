@@ -70,16 +70,12 @@ polls paused while hidden; then the session list, approvals and Dock badge
 pushed over one event stream (`/api/events`), and the search refresh, projects
 scan and delivery index moved to a nice 10 worker process. Measured in dev:
 4.62 to 0.40 requests a second minimised after the first batch, 0.20 to 0 after
-the stream (tmux forks 0.40 to 0.13 a second, no working session); 6.2 to 3.6
-tmux forks a second per working session; first load 1.05 MB to 173 KB; worst
-GIL wait during a full search index rebuild 459 ms to 5 ms.
+the stream (tmux forks 0.40 to 0.13 a second, no working session); visible
+grid 0.55 to 0.10 requests a second (profiles and build health left, tmux forks
+unchanged at 0.37 a second); 6.2 to 3.6 tmux forks a second per working
+session; first load 1.05 MB to 173 KB; worst GIL wait during a full search
+index rebuild 459 ms to 5 ms.
 
-- [ ] **Visible window numbers for the stream.** Not measured in WKWebView:
-      the screen was locked for the run, which makes every window hidden.
-      Forecast: visible grid 0.55 to about 0.08 requests a second (profiles
-      and build health left). The browser pane showed no list, approvals or
-      badge request in 30 s with the stream live. Run `scripts/perf/probe.py`
-      in `vis` mode on an unlocked screen.
 - [ ] **Push the open session over the stream.** The detail panel still polls
       the open session's pane, transcript, live text, detail and CLI status:
       1.80 requests a second with one session open, against 0.55 on the grid.

@@ -13,7 +13,10 @@ This module is both ends of that move:
   jobs as JSON lines on stdin and reads JSON replies on stdout. A worker that
   dies is started again, up to `max_restarts` times; after that, or if it
   cannot start at all, callers get `WorkerUnavailable` and run the job on a
-  thread as before.
+  thread as before. A job whose worker died under it, or that comes in while
+  the server stops, raises `WorkerLost` instead: running an 85 s search
+  rebuild in the server then would bring back the stalls this module
+  removes.
 - `main()` runs in the worker: `python -m backend.scan_worker` from a
   checkout, `Quarterdeck --scan-worker` in the app bundle (app.py). It runs
   at nice 10. Each job runs on its own thread, so a long search rebuild does
@@ -43,7 +46,14 @@ NICE = 10
 
 
 class WorkerUnavailable(RuntimeError):
-    """The worker is off, gave up after repeated deaths, or could not start."""
+    """The worker is off, gave up after repeated deaths, or could not start.
+    The caller may run the job itself."""
+
+
+class WorkerLost(RuntimeError):
+    """The worker died during the job, or the server is stopping. The caller
+    should not rerun a heavy job in the server: the worker restarts and the
+    next scheduled run gets it."""
 
 
 def enabled() -> bool:
@@ -102,7 +112,8 @@ class ScanWorker:
         self._lock = threading.Lock()        # process, pending, state
         self._write_lock = threading.Lock()  # one request line at a time
         self._proc: subprocess.Popen | None = None
-        self._pending: dict[int, _Pending] = {}
+        # id -> (the process the request went to, its pending reply)
+        self._pending: dict[int, tuple[subprocess.Popen, _Pending]] = {}
         self._ids = itertools.count(1)
         self._deaths: list[float] = []
         self._stopping = False
@@ -170,16 +181,18 @@ class ScanWorker:
             except ValueError:
                 continue
             with self._lock:
-                pending = self._pending.pop(reply.get("id"), None)
-            if pending is not None:
-                pending.reply = reply
-                pending.done.set()
+                entry = self._pending.pop(reply.get("id"), None)
+            if entry is not None:
+                entry[1].reply = reply
+                entry[1].done.set()
         proc.wait()
         with self._lock:
             if self._proc is proc:
                 self._proc = None
-            waiting = list(self._pending.values())
-            self._pending.clear()
+            # Only this process's requests: a call may already have started
+            # the next process and sent it a job while this one was ending.
+            dead = [key for key, (owner, _) in self._pending.items() if owner is proc]
+            waiting = [self._pending.pop(key)[1] for key in dead]
             stopping = self._stopping
             restart = False
             deaths = 0
@@ -206,10 +219,16 @@ class ScanWorker:
         """Run `job` in the worker and return its reply.
 
         Raises WorkerUnavailable when the worker cannot take it (the caller
-        runs the job itself), TimeoutError when it took too long (the job may
-        still finish in the worker), RuntimeError when the job failed there.
+        runs the job itself), WorkerLost when the worker died during the job
+        or the server is stopping (the caller skips it), TimeoutError when it
+        took too long (the job may still finish in the worker), RuntimeError
+        when the job failed there.
         """
         if not self.start():
+            with self._lock:
+                stopping = self._stopping
+            if stopping:
+                raise WorkerLost("scan worker is stopping")
             raise WorkerUnavailable("scan worker is off")
         pending = _Pending()
         with self._lock:
@@ -217,7 +236,7 @@ class ScanWorker:
             if proc is None:
                 raise WorkerUnavailable("scan worker is restarting")
             key = next(self._ids)
-            self._pending[key] = pending
+            self._pending[key] = (proc, pending)
         try:
             self._send(proc, {"id": key, "job": job, **params})
         except WorkerUnavailable:
@@ -230,7 +249,7 @@ class ScanWorker:
             raise TimeoutError(f"scan worker job {job} took over {timeout} s")
         reply = pending.reply
         if reply is None:
-            raise WorkerUnavailable(f"scan worker died during {job}")
+            raise WorkerLost(f"scan worker died during {job}")
         if not reply.get("ok"):
             raise RuntimeError(f"scan worker job {job} failed: {reply.get('error')}")
         return reply

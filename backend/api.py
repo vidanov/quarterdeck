@@ -227,8 +227,10 @@ async def lifespan(_app: FastAPI):
                                 db=str(search_mod._DB_PATH))
                     return
                 except scan_worker.WorkerUnavailable:
-                    pass  # gone or given up: refresh here instead
+                    pass  # given up or never started: refresh here instead
                 except (TimeoutError, RuntimeError) as exc:
+                    # WorkerLost included: a rebuild here is the stall the
+                    # worker exists to avoid; the next start refreshes it.
                     print(f"[deck] search refresh in the scan worker: {exc}", file=sys.stderr)
                     return
             search_mod.refresh_stale(SESSIONS_DIR)
@@ -2425,7 +2427,8 @@ class _SessionsSource:
 
     def __init__(self, show_hidden: bool) -> None:
         self.show_hidden = show_hidden
-        self._key = None
+        self._data = None       # the cache object the value came from
+        self._prefixes = None
         self._value = None
 
     def __call__(self):
@@ -2435,10 +2438,12 @@ class _SessionsSource:
         if not usable:
             _refresh_sessions_cache(background=True)
             return _events.SKIP
-        key = (id(data), None if self.show_hidden else _hidden_title_prefixes())
-        if key != self._key:
-            self._key = key
-            self._value = data if self.show_hidden else _without_hidden_titles(data, key[1])
+        prefixes = None if self.show_hidden else _hidden_title_prefixes()
+        # Held and compared by identity: an id() alone can be reused by the
+        # next cache object once the old one is freed.
+        if data is not self._data or prefixes != self._prefixes:
+            self._data, self._prefixes = data, prefixes
+            self._value = data if self.show_hidden else _without_hidden_titles(data, prefixes)
         return self._value
 
 
