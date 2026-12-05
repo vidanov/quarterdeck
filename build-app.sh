@@ -66,12 +66,10 @@ stamp = {
 
 stamp_json = json.dumps(stamp, indent=2)
 
-# Write to ~/.osa-kiro/ for the running backend to read
-state_dir = pathlib.Path.home() / ".osa-kiro"
-state_dir.mkdir(exist_ok=True)
-(state_dir / "build-stamp.json").write_text(stamp_json)
-
-# Write into the source tree so PyInstaller bundles it
+# Write into the source tree so PyInstaller bundles it. /api/health/build reads
+# the copy next to backend/api.py, so each .app reports the build it was made
+# from. There is no copy in ~/.osa-kiro: it would be shared by every checkout
+# that builds, and the last build anywhere would overwrite it.
 (pathlib.Path("backend") / "build-stamp.json").write_text(stamp_json)
 
 print(f"     sha={git_short}  dirty={dirty}  backend={stamp['source_hashes']['backend']}  frontend={stamp['source_hashes']['frontend_src']}")
@@ -143,31 +141,6 @@ if [ -d "$APP_PATH" ]; then
     echo "Requires tmux and kiro-cli on PATH (brew install tmux)."
     echo "On first run macOS will ask to allow controlling Finder/Terminal —"
     echo "that is used for the default directory and terminal hand-off only."
-    # Refresh the stamp in ~/.osa-kiro/ to reflect the actual HEAD at completion
-    # time. The stamp written before PyInstaller may have an older SHA if commits
-    # happened during packaging. The running app reads from ~/.osa-kiro/, so this
-    # is the authoritative copy.
-    python3 - <<'STAMP_FINAL'
-import json, hashlib, subprocess, datetime, pathlib
-def run(cmd): return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL).strip()
-sha = run(["git","rev-parse","HEAD"])
-short = run(["git","rev-parse","--short","HEAD"])
-branch = run(["git","rev-parse","--abbrev-ref","HEAD"])
-dirty_out = run(["git","status","--porcelain"])
-def sh(pats):
-    h = hashlib.sha256()
-    for p in pats:
-        for f in sorted(pathlib.Path(".").glob(p)):
-            try: h.update(f.read_bytes())
-            except: pass
-    return h.hexdigest()[:16]
-s = {"built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-     "git_sha": sha, "git_short": short, "git_branch": branch,
-     "dirty": bool(dirty_out), "dirty_files": dirty_out.splitlines() if dirty_out else [],
-     "source_hashes": {"backend": sh(["backend/*.py"]),
-                       "frontend_src": sh(["frontend/src/**/*.jsx","frontend/src/**/*.js","frontend/src/**/*.css"])}}
-(pathlib.Path.home()/".osa-kiro"/"build-stamp.json").write_text(json.dumps(s, indent=2))
-STAMP_FINAL
 else
     echo "❌ Build failed — no .app produced"
     exit 1

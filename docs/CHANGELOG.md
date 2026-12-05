@@ -6,6 +6,24 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-05
 
+### Audit hook records on a Mac whose `python3` is 3.9
+
+**Why**: the `postToolUse` audit hook runs `python3 ~/.osa-kiro/audit-hook.py`, and `python3` is whatever PATH finds first. On this Mac that is `/usr/bin/python3` 3.9.6 (Command Line Tools; the Homebrew 3.14 has no unversioned `python3` link). The script imports `backend.audit`, which imports `backend/config.py`, which annotates `TMUX_CONF: Path | None` and fails at import on 3.9 with `TypeError: unsupported operand type(s) for |`. The script swallows every error by design, so no tool call was ever recorded and nothing said so. `tests/test_audit.py::TestPostToolUseHook::test_the_hook_records_a_tool_call` and `test_a_failed_tool_call_is_recorded_as_failed` failed for exactly this reason.
+
+**Fix** (`backend/audit.py`): the written hook script starts with a block that parses on old Pythons. If `sys.version_info` is below `HOOK_MIN_PYTHON` (3.10) it re-executes itself with `hook_python()`, the interpreter that wrote the script (`sys.executable`; in the packaged app the `python3.14` next to the binary, as `_uvicorn_cmd` does). stdin and the environment carry over. The re-run sets `DECK_AUDIT_HOOK_HANDOVER` and is skipped when it is already set or when the interpreter is the same, so it cannot loop. A new enough `python3` runs the hook directly, with no second start. Not exercised inside the packaged app: the installed app was not touched.
+
+### Profile preflight tests no longer expire with the calendar
+
+**Why**: `tests/test_profile_preflight.py` fixed `NOW` at 2026-10-01 and gave each fixture login a 60-day client registration, which ran out on 2026-11-30. `switch_profile` and `check_profiles` read the real clock, so `kiro_oidc.check` returned "expired" for the registration before it called the refresh endpoint, and three tests that expect a refresh failed (`test_switch_installs_refreshed_tokens_and_saves_them`, `test_unknown_health_switches_with_a_warning`, `test_check_skips_the_live_login`). `kiro_oidc` is correct; the tests were wrong. `NOW` is now the clock of the run, so every expiry stays relative to it.
+
+### Build self-check describes the running build
+
+**Why**: `/api/health/build` read `~/.osa-kiro/build-stamp.json` before the stamp bundled in the app. Every checkout that ran `build-app.sh` overwrote the home file, so the check described the last build made anywhere. On 2026-12-05 08:14 the installed bundle's stamp said `ee25ebd` (branch `claude/right-sidebar-always-opens-beef48`) while the home stamp said `6cf01ab` (branch `feat/reanimate-stalled-sessions`, dirty), and the endpoint reported the second.
+
+**Fix** (`backend/api.py` `_build_stamp_path`): the endpoint reads only `backend/build-stamp.json` next to `api.py`. PyInstaller copies the `backend` folder, so inside the app that is the stamp of the build the app was made from; in a source checkout it is the stamp of the last `build-app.sh` run in that checkout. No stamp, or an unreadable one, returns `stamp_missing`, now with `dev_mode` and `bundle_mode` as well. The home stamp is not a fallback: with the home file as the only stamp, a checkout that never built would report someone else's build.
+
+**`build-app.sh`** no longer writes `~/.osa-kiro/build-stamp.json`, neither before PyInstaller nor in the closing refresh. Nothing else read it, and a file that every build overwrites is the same bug waiting for a new reader. An existing home file is left alone and ignored.
+
 ### Right pane starts closed
 
 **Why**: the right pane (Session info, Files, Shell) saved its open state in `localStorage` (`rpane-open`) and restored it on every mount of `DetailPanel`. After opening it once, every session opened with the pane, including after a reload or app restart.

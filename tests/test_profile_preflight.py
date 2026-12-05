@@ -10,7 +10,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from backend import api, config, kiro_oidc
 
-NOW = datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc)
+# The clock of this run, not a fixed date. switch_profile and check_profiles read the
+# real clock, and every expiry below is relative to NOW, so a fixed date made the
+# fixtures expire with the calendar: the 60-day client registration of 1 Oct 2026
+# ran out on 30 Nov and every refresh test then got "expired" before any call.
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 
 def login(access, refresh, expires, secret_expires=NOW + timedelta(days=60)):

@@ -331,6 +331,60 @@ class TestPostToolUseHook:
         assert entry["ok"] is False
         assert entry["tool"] == "fs_write"
 
+    def test_an_old_python3_hands_over_to_the_interpreter_that_wrote_the_script(self, tmp_path):
+        # `python3` on PATH can be the Command Line Tools 3.9, which cannot import
+        # backend.audit; before the hand-over the hook then recorded nothing, with
+        # no error. Any interpreter counts as "too old" under a minimum of 99, and a
+        # stub stands in for the interpreter that wrote the script, so this does not
+        # depend on which python3 the machine has.
+        stub = tmp_path / "stub-python"
+        seen = tmp_path / "seen"
+        stub.write_text(f'#!/bin/sh\n{{ echo "$@"; echo "$DECK_AUDIT_HOOK_HANDOVER"; cat; }} > {seen}\n')
+        stub.chmod(0o755)
+        state = tmp_path / ".osa-kiro"
+        state.mkdir()
+        (state / "audit").mkdir()
+        (state / "audit" / "on").touch()
+        with patch.object(audit, "STATE_DIR", state), \
+             patch.object(audit, "HOOK_SCRIPT", state / "audit-hook.py"), \
+             patch.object(audit, "HOOK_MIN_PYTHON", (99, 0)), \
+             patch.object(audit, "hook_python", lambda: str(stub)):
+            assert audit.write_hook_script() is True
+
+        proc = self._run(tmp_path)
+
+        assert proc.returncode == 0 and proc.stdout.strip() == "{}"
+        script_arg, flag, payload = seen.read_text().split("\n", 2)
+        assert script_arg == str(state / "audit-hook.py")
+        assert flag == "1", "the second run must know it is the hand-over, or it could loop"
+        assert json.loads(payload)["tool_name"] == "execute_bash", "stdin must reach the new interpreter"
+
+    def test_no_hand_over_when_python3_is_new_enough(self, tmp_path):
+        stub = tmp_path / "stub-python"
+        stub.write_text("#!/bin/sh\ntouch " + str(tmp_path / "handed-over") + "\n")
+        stub.chmod(0o755)
+        state = tmp_path / ".osa-kiro"
+        state.mkdir()
+        (state / "audit").mkdir()
+        (state / "audit" / "on").touch()
+        with patch.object(audit, "STATE_DIR", state), \
+             patch.object(audit, "HOOK_SCRIPT", state / "audit-hook.py"), \
+             patch.object(audit, "HOOK_MIN_PYTHON", (3, 0)), \
+             patch.object(audit, "hook_python", lambda: str(stub)):
+            assert audit.write_hook_script() is True
+
+        proc = self._run(tmp_path)
+
+        assert proc.returncode == 0
+        assert not (tmp_path / "handed-over").exists(), "a new python3 runs the hook itself"
+
+    def test_the_hand_over_block_parses_on_old_pythons(self):
+        # The block runs on the interpreter that is too old for the rest, so it
+        # cannot use anything newer than that interpreter's grammar.
+        import ast
+        body = audit.HOOK_SCRIPT_BODY.format(backend="/x", python="/y", min_version=(3, 10))
+        ast.parse(body, feature_version=(3, 8))
+
     def test_junk_on_stdin_does_not_break_the_hook(self, tmp_path):
         state = self._install(tmp_path)
         (state / "audit").mkdir(parents=True, exist_ok=True)

@@ -485,27 +485,41 @@ def _build_source_hash_from(root: Path, patterns: list) -> str:
     return h.hexdigest()[:16]
 
 
+def _build_stamp_path() -> Path:
+    """The stamp that describes the code this process is running.
+
+    build-app.sh writes it to backend/build-stamp.json, and PyInstaller copies
+    the backend folder into the .app, so inside the app it sits next to this
+    module and says which commit the bundle was built from. In a source
+    checkout the same path holds the stamp of the last build-app.sh run in
+    that checkout, if there was one.
+
+    ~/.osa-kiro/build-stamp.json is deliberately not read: every checkout that
+    runs build-app.sh overwrote it, so it described whichever build ran last
+    on the machine, not the build that is running.
+    """
+    return Path(__file__).parent / "build-stamp.json"
+
+
+def _load_build_stamp() -> dict:
+    try:
+        stamp = json.loads(_build_stamp_path().read_text())
+    except Exception:
+        return {}
+    return stamp if isinstance(stamp, dict) else {}
+
+
 @app.get("/api/health/build")
 def health_build():
     """Compare running build stamp against current source tree.
 
-    Returns stale=true when backend or frontend source has changed since the
-    last ./build-app.sh run, or when git HEAD has moved.
+    Returns stale=true when git HEAD has moved since the build that is running
+    was made (the stamp bundled with the app, see _build_stamp_path).
     This endpoint is the single self-check an agent should call before claiming
     a Quarterdeck fix is done.
     """
     # 1. Load the stamp written at build time
-    stamp_path = Path.home() / ".osa-kiro" / "build-stamp.json"
-    # Fallback: stamp bundled alongside this module (present in the .app)
-    bundled = Path(__file__).parent / "build-stamp.json"
-    stamp: dict = {}
-    for p in (stamp_path, bundled):
-        if p.exists():
-            try:
-                stamp = json.loads(p.read_text())
-                break
-            except Exception:
-                pass
+    stamp = _load_build_stamp()
 
     if not stamp:
         return {
@@ -513,6 +527,8 @@ def health_build():
             "stale_reason": "no build stamp found — run ./build-app.sh to generate one",
             "stamp_missing": True,
             "uptime_s": int(time.time() - _start_time),
+            "dev_mode": bool(os.environ.get("DECK_DEV")),
+            "bundle_mode": getattr(sys, "frozen", False),
         }
 
     # 2. Determine repo root — try git, fallback to stamp path parent
@@ -530,10 +546,8 @@ def health_build():
     except Exception:
         repo_root = None
 
-    # Fallback: look for repo next to stamp path
+    # Fallback: try the common checkout locations
     if repo_root is None:
-        candidate = stamp_path.parent.parent  # ~/.osa-kiro/.. = ~
-        # Try common locations
         for loc in [
             Path.home() / "Documents" / "PROJECTS" / "PERSONAL" / "osa-kiro",
             Path.home() / "osa-kiro",

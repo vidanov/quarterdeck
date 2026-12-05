@@ -40,6 +40,7 @@ public function here swallows its own errors, because a full disk turning into a
 """
 import json
 import os
+import sys
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -353,6 +354,25 @@ def install(app) -> None:
 HOOK_SCRIPT = STATE_DIR / "audit-hook.py"
 HOOK_MARKER = "deck-audit"
 
+# The oldest Python that can import this module: backend/config.py annotates
+# with `Path | None`, which is evaluated at import time.
+HOOK_MIN_PYTHON = (3, 10)
+
+
+def hook_python() -> str:
+    """The interpreter the hook hands over to when `python3` on PATH is too old.
+
+    "" when none is known. Inside the packaged app sys.executable is the app
+    binary, so the framework's python3.14 next to it is used, as _uvicorn_cmd does.
+    """
+    if not getattr(sys, "frozen", False):
+        return sys.executable or ""
+    candidate = Path(sys.executable).parent.parent / "Frameworks" / "python3.14"
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    return ""
+
+
 HOOK_SCRIPT_BODY = '''"""Written by Quarterdeck. Do not edit — rewritten on every backend start.
 
 Appends one audit record for a tool call kiro-cli has just run. Reads the
@@ -362,6 +382,21 @@ no hook payload carries one (measured against kiro-cli 2.14.2).
 import json
 import os
 import sys
+
+# `python3` on PATH is whatever the machine has first, and on a Mac without a
+# Homebrew `python3` link that is the Command Line Tools 3.9, which cannot import
+# backend.audit. The import below would fail, silently as it must, and no tool
+# call would ever be recorded. So an old interpreter hands over to the one that
+# wrote this script. This block has to parse on old Pythons.
+PYTHON = {python!r}
+if (sys.version_info < {min_version!r} and PYTHON
+        and not os.environ.get("DECK_AUDIT_HOOK_HANDOVER")
+        and os.path.realpath(sys.executable) != os.path.realpath(PYTHON)):
+    try:
+        os.environ["DECK_AUDIT_HOOK_HANDOVER"] = "1"
+        os.execv(PYTHON, [PYTHON] + sys.argv)
+    except OSError:
+        pass
 
 sys.path.insert(0, {backend!r})
 
@@ -404,7 +439,8 @@ def write_hook_script() -> bool:
     # duplicating the record format. Resolved at write time, not baked into a
     # config the user might carry to another checkout.
     backend_root = str(Path(__file__).resolve().parent.parent)
-    body = HOOK_SCRIPT_BODY.format(backend=backend_root)
+    body = HOOK_SCRIPT_BODY.format(backend=backend_root, python=hook_python(),
+                                   min_version=HOOK_MIN_PYTHON)
     try:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         if HOOK_SCRIPT.exists() and HOOK_SCRIPT.read_text() == body:
