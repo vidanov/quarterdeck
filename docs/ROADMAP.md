@@ -47,22 +47,20 @@ log after the new app started: 0 stalls, 0 server errors, 1 request over 2 s.
       Baseline: 659 to 766 slow requests on full days before the fix. From
       the 06:47 restart to 13:34 on 2026-12-05: 4 slow requests (three
       `/api/usage` at 5 to 7.6 s, one `/api/sessions` at 8.8 s).
-- [ ] **First launch after a rebuild can still freeze.** On 2026-12-05 the
-      1a2a7df build froze on its first launch and the launcher quit with
-      "backend did not come up on port 19418"; the second launch came up in
-      about 1 s. A thread sample showed the screenshots watcher thread blocked
-      in `open()` inside `FSEventStreamCreate` (`watch_all_parents`) while
-      every other thread waited for the GIL. The `os.listdir` guard in
-      `backend/screenshots.py` covers the watched folder only; FSEvents also
-      opens each parent folder, and watchdog's C extension holds the GIL
-      during that call. Fix: open every parent with `os.O_EVTONLY` before
-      `Observer.schedule`, or start the watcher only after the server answers
-      its first request. The launcher should also show an error instead of
-      quitting silently.
+- [ ] **First launch of the next rebuild.** The freeze of 2026-12-05 (the
+      screenshots watcher blocked in `open()` inside `FSEventStreamCreate`
+      while holding the GIL) is fixed in code: the watcher opens the folder
+      and every parent itself before FSEvents does, and the launcher shows a
+      dialog when the backend does not come up (CHANGELOG 2026-12-05,
+      "Leftovers of 1a, 1b and 2a"). Only a new ad-hoc signed build can test
+      it: check that its first launch opens the window and that `runtime.log`
+      has no stall dump from the first minute.
 
 ### 1b. Cut steady load
 
-Four of six items shipped 2026-12-05 (merge f7bc694; CHANGELOG 2026-12-05):
+Four of six items shipped 2026-12-05 (merge f7bc694; CHANGELOG 2026-12-05),
+and later that day the badge heartbeat, build-health and workspace polls
+paused while hidden and the dev token followed the page's origin:
 polls pause while the window is hidden, one pane capture per session per tick,
 gzip and immutable caching for hashed assets, and Settings, Collections, Stats
 credits and the xterm shell loaded on demand. Measured in dev: 4.62 to 0.40
@@ -77,13 +75,11 @@ per working session, first load 1.05 MB to 173 KB.
       compete for its GIL. Move them to one low-priority subprocess that
       writes results under `~/.osa-kiro/state/` (19b's collector/display
       split).
-- [ ] **Three polls still run while hidden.** The badge re-send every 5 s, the
-      build-health check and the right-pane workspace poll. WebKit may also
-      throttle a page hidden for longer than the 60 s measured, which would
-      delay the dock badge by the same amount: measure a longer hide.
-- [ ] **Dev token port is hard-coded.** `frontend/src/main.jsx` calls
-      `127.0.0.1:19419/api/dev/token`, so dev on any other port gets no token.
-      Use the page's own origin, which Vite proxies.
+- [ ] **Measure a long hide in WKWebView.** WebKit may throttle a page hidden
+      for longer than the 60 s measured, which would delay the Dock badge by
+      the same amount: the session list and approvals poll every 10 s while
+      hidden, and the badge follows them. Minimise the app for 10 minutes and
+      count `/api/sessions` requests in the access log.
 - [ ] **One tmux client instead of a fork per capture.** A persistent
       `tmux -C` control-mode client per server.
 
@@ -112,13 +108,9 @@ Shipped 2026-12-05 (merge ab99231; CHANGELOG 2026-12-05): one word per state
 (Done, Blocked, Started here, Started elsewhere, Crew), one-line tool-call
 summaries, failures reported in toasts with inline retry for empty views,
 phone parity with pinch zoom back, and a six-step type scale with a 12 px
-floor (13 px on the phone). Left over:
-
-- [ ] **Settings toggles hide a failed read.** When reading settings fails at
-      startup, some toggles show their defaults instead of an error.
-- [ ] **Phone: new-session prompt clipped.** The prompt text is cut off, and
-      the model name in the message box shows as "cla…".
-- [ ] **Em dashes in Settings text.** Replace with plain punctuation.
+floor (13 px on the phone). The three leftovers (Settings reads that hid a
+failure, the clipped phone prompt and model name, dashes in Settings text)
+were fixed the same day.
 
 ### 2b. Next
 
