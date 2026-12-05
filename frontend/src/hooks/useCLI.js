@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import * as cliApi from '../api/cli'
+import { usePageVisible } from './usePageVisible'
 
 /**
  * useCLI — manages CLI pane binding state for a session.
@@ -25,9 +26,11 @@ export function useCLI(sessionId, notify) {
   const [cliInstances, setCliInstances] = useState([])
   const [cliSendMode, setCLISendMode] = useState(false)
 
-  // Poll CLI status every 5 s while the session is open
+  // Poll CLI status every 5 s while the session is open and the window can be
+  // seen; showing the window again polls at once.
+  const visible = usePageVisible()
   useEffect(() => {
-    if (!sessionId) return
+    if (!sessionId || !visible) return
     let active = true
     const poll = () => {
       cliApi.getCLIStatus(sessionId)
@@ -37,7 +40,7 @@ export function useCLI(sessionId, notify) {
     poll()
     const iv = setInterval(poll, 5000)
     return () => { active = false; clearInterval(iv) }
-  }, [sessionId])
+  }, [sessionId, visible])
 
   const openCliBinder = () => {
     // Try to auto-bind to the session's own natural tmux pane first

@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 
 import * as api from '../api/sessions'
 import * as settingsApi from '../api/settings'
+import { HIDDEN_POLL_MS, pageHidden } from '../hooks/usePageVisible'
 
 // The session list, polled in one place. Two views mounted at once must not
 // mean two polls disagreeing about what is running, which is the whole reason
@@ -243,9 +244,11 @@ export function SessionsProvider({ children }) {
 
   useEffect(() => {
     let timer = null
+    let stopped = false
+    let inFlight = false
     const prevMtimes = {}
 
-    const schedule = (sessions) => {
+    const delay = (sessions) => {
       // Stay fast if any session is actively working
       const hasActive = sessions.some(s => ACTIVE_STATUSES.has(s.status))
       // Stay fast if any session's jsonl changed since last poll
@@ -255,15 +258,34 @@ export function SessionsProvider({ children }) {
       })
       // Update mtime cache
       sessions.forEach(s => { if (s.jsonl_mtime) prevMtimes[s.id] = s.jsonl_mtime })
-
-      const next = (hasActive || hasChanged) ? pollMs.current : BACKOFF_POLL_MS
-      timer = setTimeout(() => {
-        refresh().then(result => schedule(result || []))
-      }, next)
+      // Hidden: nobody reads the list, but the Dock badge is computed from it.
+      if (pageHidden()) return HIDDEN_POLL_MS
+      return (hasActive || hasChanged) ? pollMs.current : BACKOFF_POLL_MS
     }
 
-    refresh().then(result => schedule(result || []))
-    return () => { if (timer) clearTimeout(timer) }
+    const poll = () => {
+      timer = null
+      inFlight = true
+      refresh().then(result => {
+        inFlight = false
+        if (!stopped) timer = setTimeout(poll, delay(result || []))
+      })
+    }
+
+    // Shown again: poll now rather than out the rest of a 10 s wait. A poll
+    // already in flight will schedule the next one at the visible pace.
+    const onVisibility = () => {
+      if (pageHidden() || inFlight || stopped) return
+      clearTimeout(timer)
+      poll()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    poll()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [refresh])
 
   const markKilling = useCallback((id) => {

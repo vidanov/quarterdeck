@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import * as approvalsApi from '../api/approvals'
+import { HIDDEN_POLL_MS, pageHidden } from '../hooks/usePageVisible'
 import { useToast } from './ToastContext'
 
 // Tool calls held by the preToolUse hook. Above the app because answering one
@@ -35,30 +36,48 @@ export function ApprovalsProvider({ children }) {
   useEffect(() => {
     // Back off when nothing is pending: poll every 8s instead of 2s.
     // Most users have gating disabled, so this saves ~3 req/s of overhead.
+    // While the window is hidden, every 10 s: the Dock badge counts held calls.
     let emptyCount = 0
     const BACKOFF_THRESHOLD = 3  // after 3 empty polls, slow down
-    const poll = () => approvalsApi.listApprovals()
-      .then(d => {
-        const incoming = d.approvals || []
-        const live = new Set(incoming.map(a => a.request_id))
-        // Forget a suppression once the server stops reporting it — that is the
-        // acknowledgement.
-        for (const [id, at] of answered.current) {
-          if (!live.has(id) || Date.now() - at > SUPPRESS_MAX_MS) answered.current.delete(id)
-        }
-        const visible = incoming.filter(a => !answered.current.has(a.request_id))
-        setPendingApprovals(visible)
-        emptyCount = visible.length > 0 ? 0 : emptyCount + 1
-      })
-      .catch(() => {})
+    let timer = null
+    let stopped = false
+    let inFlight = false
+    const delay = () => pageHidden() ? HIDDEN_POLL_MS
+      : emptyCount < BACKOFF_THRESHOLD ? POLL_MS : POLL_MS * 4
+    const poll = () => {
+      timer = null
+      inFlight = true
+      approvalsApi.listApprovals()
+        .then(d => {
+          const incoming = d.approvals || []
+          const live = new Set(incoming.map(a => a.request_id))
+          // Forget a suppression once the server stops reporting it — that is the
+          // acknowledgement.
+          for (const [id, at] of answered.current) {
+            if (!live.has(id) || Date.now() - at > SUPPRESS_MAX_MS) answered.current.delete(id)
+          }
+          const visible = incoming.filter(a => !answered.current.has(a.request_id))
+          setPendingApprovals(visible)
+          emptyCount = visible.length > 0 ? 0 : emptyCount + 1
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false
+          if (!stopped) timer = setTimeout(poll, delay())
+        })
+    }
+    const onVisibility = () => {
+      if (pageHidden() || inFlight || stopped) return
+      clearTimeout(timer)
+      poll()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     poll()
-    const interval = setInterval(() => {
-      // Fast while approvals are pending or just appeared; slow otherwise.
-      if (emptyCount < BACKOFF_THRESHOLD) poll()
-      else if (emptyCount % 4 === 0) poll()  // ~8s cadence (4 × 2s)
-      emptyCount++
-    }, POLL_MS)
-    return () => clearInterval(interval)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [])
 
   const respondApproval = useCallback((sessionId, requestId, allow) => {

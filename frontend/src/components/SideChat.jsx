@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useImperativeHandle, forwardRef } from 'react'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import { PasteAttachments } from './PasteAttachments'
+import { usePageVisible } from '../hooks/usePageVisible'
 
 /**
  * SideChat — ask questions about the session without polluting its context.
@@ -50,9 +51,10 @@ const SideChat = forwardRef(function SideChat({ sessionId, notify, respond, runC
     close() { if (open) handleClose() },
   }))
 
-  // Poll loop
+  // Poll loop, while open and the window can be seen (shown again: polls at once)
+  const visible = usePageVisible()
   useEffect(() => {
-    if (!open) {
+    if (!open || !visible) {
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null }
       return
     }
@@ -69,7 +71,7 @@ const SideChat = forwardRef(function SideChat({ sessionId, notify, respond, runC
     poll()
     pollRef.current = setInterval(poll, 1500)
     return () => { clearInterval(pollRef.current); pollRef.current = null }
-  }, [open, sessionId])
+  }, [open, sessionId, visible])
 
   // Auto-scroll to bottom
   useEffect(() => {
