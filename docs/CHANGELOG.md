@@ -4,6 +4,14 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-05
+
+### Right pane starts closed
+
+**Why**: the right pane (Session info, Files, Shell) saved its open state in `localStorage` (`rpane-open`) and restored it on every mount of `DetailPanel`. After opening it once, every session opened with the pane, including after a reload or app restart.
+
+**Fix** (`DetailPanel.jsx`): `rpOpen` starts `false` and is no longer stored; the pane opens only from its header icons. The last tool (`rpane-tool`) and the width (`rpane-width`) are still kept per device.
+
 ## 2026-12-04
 
 ### Stop the stalls (roadmap 1a)

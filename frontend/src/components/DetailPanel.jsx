@@ -788,12 +788,10 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   // Transcript is always the default view — it streams live updates while the
   // agent is active. `viewOverride` pins to raw pane or shell explicitly.
   const [viewOverride, setViewOverride] = useState(null)  // null | 'raw' | 'transcript'
-  // Right pane: Session info, Files or Shell, one at a time. Open state, tool
-  // and width are kept per device. Phones never reopen it on their own: there
-  // it is a sheet over the transcript.
-  const [rpOpen, setRpOpen] = useState(() => {
-    try { return localStorage.getItem('rpane-open') === '1' && !window.matchMedia?.('(max-width: 768px)').matches } catch { return false }
-  })
+  // Right pane: Session info, Files or Shell, one at a time. It starts closed
+  // every time a session opens and opens only from its header icons; the last
+  // tool and the width are kept per device.
+  const [rpOpen, setRpOpen] = useState(false)
   const [rpTool, setRpTool] = useState(() => {
     try { const t = localStorage.getItem('rpane-tool'); return RP_TOOLS.some(x => x.id === t) ? t : 'info' } catch { return 'info' }
   })
@@ -2318,16 +2316,10 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     const nextOpen = !closing
     setRpOpen(nextOpen)
     setRpTool(tool)
-    try {
-      localStorage.setItem('rpane-open', nextOpen ? '1' : '0')
-      localStorage.setItem('rpane-tool', tool)
-    } catch { /* private window */ }
+    try { localStorage.setItem('rpane-tool', tool) } catch { /* private window */ }
     if (nextOpen && tool === 'shell' && !activeShellId && !shellBusy) openShellForCwd(session?.cwd)
   }
-  const closePane = useCallback(() => {
-    setRpOpen(false)
-    try { localStorage.setItem('rpane-open', '0') } catch { /* private window */ }
-  }, [])
+  const closePane = useCallback(() => setRpOpen(false), [])
   const clampPaneWidth = (w) => {
     const panelW = panelRef.current?.getBoundingClientRect().width || window.innerWidth
     const max = Math.max(RP_MIN_W, Math.min(RP_MAX_W, panelW - RP_MAIN_MIN))
