@@ -1,4 +1,5 @@
 """Quarterdeck — Agent Control Surface API."""
+import gzip
 import json
 import os
 import re
@@ -18,6 +19,9 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, Response as FastAPIResponse, StreamingResponse
+from starlette.datastructures import Headers as StarletteHeaders
+from starlette.middleware.gzip import GZipMiddleware, GZipResponder
+from starlette.types import Message, Receive, Scope, Send
 
 from . import acp_observer
 from . import audit
@@ -462,6 +466,49 @@ auth.install(app)
 # After auth, so it sits outside it: a request refused for want of a token is
 # recorded too. Starlette runs the most recently added middleware first.
 audit.install(app)
+
+
+class _WholeBodyGZipResponder(GZipResponder):
+    """Compresses only responses whose length is known before the first byte.
+
+    A streaming response has no Content-Length: the session `/stream` (SSE)
+    and the rebuild and update logs (text/plain, read line by line while they
+    run). Through gzip, each chunk waits in the compressor until its buffer
+    fills, so the reader sees nothing until the stream ends. Starlette skips
+    text/event-stream by itself; this skips the logs and any stream added later.
+
+    The size floor is checked here too. The auth and audit middlewares
+    (BaseHTTPMiddleware) re-send every body as a stream, and Starlette applies
+    minimum_size only to a body sent in one piece, so a 400-byte answer was
+    being gzipped.
+    """
+
+    async def send_with_compression(self, message: Message) -> None:
+        await super().send_with_compression(message)
+        if message["type"] == "http.response.start":
+            length = StarletteHeaders(raw=message["headers"]).get("content-length")
+            if length is None or not length.isdigit() or int(length) < self.minimum_size:
+                self.content_type_is_excluded = True  # pass the body through as sent
+
+
+class _WholeBodyGZip(GZipMiddleware):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # WebSockets (the PTY shell) are not "http" and pass straight through.
+        if (scope["type"] != "http"
+                or "gzip" not in StarletteHeaders(scope=scope).get("accept-encoding", "")):
+            await self.app(scope, receive, send)
+            return
+        responder = _WholeBodyGZipResponder(self.app, self.minimum_size,
+                                            compresslevel=self.compresslevel)
+        await responder(scope, receive, send)
+
+
+# Outermost, so it compresses what auth and audit let through. JSON is cheap to
+# compress (/api/sessions, 14 KB: 0.1 ms; 2,000 messages, 61 KB: 0.9 ms) and the
+# phone reads it over Tailscale; level 6 is as small as 9 for JSON. The built
+# frontend is compressed once per build in serve_frontend, not here: the 837 KB
+# bundle takes 15-23 ms, which would run on the event loop on every load.
+app.add_middleware(_WholeBodyGZip, minimum_size=1000, compresslevel=6)
 
 _start_time = time.time()
 
@@ -2185,18 +2232,51 @@ def _refresh_sessions_cache(background: bool = False):
     return scan()
 
 
-def _sessions_bg_refresh() -> None:
+# The scan forks tmux for every managed session and stats every lock file. It
+# ran every 2.5 s for as long as the process lived, whether or not anything was
+# reading the list. It now pauses once no client has asked for the list for
+# _SESSIONS_IDLE_AFTER seconds, and the next poll wakes it. A hidden window
+# still polls every 10 s (the Dock badge comes from that poll), so this only
+# stops a backend nobody is looking at.
+_SESSIONS_IDLE_AFTER = 30.0
+_sessions_last_poll = time.time()  # import time: the warm-up scans run before any poll
+_sessions_scanning = threading.Event()
+_sessions_scanning.set()
+
+
+def _note_sessions_poll() -> None:
+    """Record that a client read the list; wakes a paused background scan."""
+    global _sessions_last_poll
+    _sessions_last_poll = time.time()
+    if not _sessions_scanning.is_set():
+        _sessions_scanning.set()
+
+
+def _sessions_idle() -> bool:
+    return time.time() - _sessions_last_poll >= _SESSIONS_IDLE_AFTER
+
+
+def _sessions_bg_refresh(initial_delay: float = 3.0,
+                         stop: threading.Event | None = None) -> None:
     """Background thread: refresh the sessions cache every ~2 seconds.
 
     Runs independently of HTTP requests so the cache is always warm and
     request handlers return the cached result instantly without competing for
-    thread pool capacity with the expensive scan.
+    thread pool capacity with the expensive scan. Sleeps while nobody polls.
+    `stop` ends the loop; only tests pass it.
     """
     import time as _time
     # Initial delay: let startup complete before first scan.
-    _time.sleep(3)
+    _time.sleep(initial_delay)
     reported_error: set[str] = set()
-    while True:
+    while stop is None or not stop.is_set():
+        if _sessions_idle():
+            _sessions_scanning.clear()
+            # Checked again after clearing: a poll that landed in between has
+            # already found the flag set and will not set it again.
+            if _sessions_idle():
+                _sessions_scanning.wait()
+                continue
         try:
             _refresh_sessions_cache()
         except Exception as exc:
@@ -2218,11 +2298,15 @@ def list_sessions(show_hidden: bool = False):
     setting are filtered out by default. Pass ?show_hidden=1 to include them.
     """
     now = time.time()
+    _note_sessions_poll()
     with _sessions_cache_lock:
         cached = _sessions_cache["data"]
         usable = cached is not None and _sessions_cache["dir"] == str(SESSIONS_DIR)
         stale = now - _sessions_cache["ts"] >= _SESSIONS_TTL
     if usable:
+        # After a pause the snapshot can be minutes old. It is still answered at
+        # once, like any stale one: polls never wait on a scan. The refresh
+        # below and the woken background thread make the next poll current.
         result = cached
         if stale:
             _refresh_sessions_cache(background=True)
@@ -4589,7 +4673,7 @@ def get_pane(session_id: str, lines: int = CAPTURE_LINES):
     # to return anyway, only a larger response to build.
     lines = max(1, min(int(lines), MAX_CAPTURE_LINES))
     pane = tmux.capture(session_id, lines)
-    size = tmux.geometry(session_id)
+    size = tmux.pane_geometry(session_id)
     body = {"managed": True, "pane": pane,
             "cols": size[0] if size else 0, "rows": size[1] if size else 0,
             "awaiting_prompt": pane_awaiting_approval(pane)}
@@ -11292,22 +11376,49 @@ async def set_dock_badge(req: Request):
 import mimetypes as _mimetypes
 from starlette.responses import Response as _StarletteResponse
 
+# Vite names every file under dist/assets/ after a hash of its content, and a
+# rebuild writes new names into a new index.html. So those files can be cached
+# for good, while index.html (and the unhashed icon beside it) stays no-store:
+# that is what made WKWebView pick up a rebuild, and it still does, through
+# the new names. Before this every load, the phone's over Tailscale included,
+# fetched 1 MB of JS and CSS again, uncompressed.
+_FRONTEND_IMMUTABLE = "public, max-age=31536000, immutable"
+_FRONTEND_NO_STORE = "no-store, no-cache, must-revalidate"
+_FRONTEND_GZIP_TYPES = ("text/", "application/javascript", "application/json", "image/svg+xml")
+# (path, mtime_ns, size) -> gzip bytes. Compressed once per build, off the event
+# loop (this handler runs in the thread pool); GZipMiddleware would redo the
+# bundle's 15-23 ms on every request, on the loop.
+_frontend_gzip: LruCache = LruCache(maxsize=32)
+
+
 @app.get("/app/{path:path}")
-def serve_frontend(path: str):
-    """Serve frontend assets with no-store so WKWebView always fetches fresh CSS/JS."""
-    base = Path(__file__).parent.parent / "frontend" / "dist"
-    file = base / path
+def serve_frontend(path: str, request: Request):
+    """Serve the built frontend: hashed assets cached for good, index.html never."""
+    base = frontend_dist.resolve()
     if not base.exists():
         return {"error": "frontend not built"}
-    if not file.exists() or not file.is_file():
+    # Only files inside dist. `/app/..%2F..%2Fbackend%2Fconfig.py` used to be
+    # read and returned, and /app/* skips the local-token check.
+    file = (base / path).resolve()
+    if not file.is_relative_to(base) or not file.is_file():
         file = base / "index.html"
     mime, _ = _mimetypes.guess_type(str(file))
+    mime = mime or "application/octet-stream"
+    hashed = file.parent == base / "assets"
+    headers = {"Cache-Control": _FRONTEND_IMMUTABLE if hashed else _FRONTEND_NO_STORE}
     content = file.read_bytes()
-    return _StarletteResponse(
-        content=content,
-        media_type=mime or "application/octet-stream",
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-    )
+    if mime.startswith(_FRONTEND_GZIP_TYPES) and len(content) >= 1000:
+        headers["Vary"] = "Accept-Encoding"
+        if "gzip" in request.headers.get("accept-encoding", ""):
+            st = file.stat()
+            key = f"{file}|{st.st_mtime_ns}|{st.st_size}"
+            packed = _frontend_gzip.get(key)
+            if packed is None:
+                packed = gzip.compress(content, 9)
+                _frontend_gzip[key] = packed
+            content = packed
+            headers["Content-Encoding"] = "gzip"
+    return _StarletteResponse(content=content, media_type=mime, headers=headers)
 
 
 @app.get("/")

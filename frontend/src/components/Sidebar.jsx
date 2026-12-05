@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { timeAgo } from '../utils'
 import { getJSON } from '../api/client'
+import { usePageVisible } from '../hooks/usePageVisible'
 import {
   IconPlus, IconChat, IconFolder, IconChart, IconLayers, IconGear, IconCamera, IconClose,
 } from './Icons'
@@ -46,13 +47,22 @@ const fmtCredits = (n) => (n >= 100 ? Math.round(n) : n >= 10 ? n.toFixed(1) : n
 // spend, not what is left: today, this month, and a 14-day bar strip.
 function UsageMeter({ onOpen }) {
   const [u, setU] = useState(null)
+  const visible = usePageVisible()
+  const loadedAt = useRef(0)
   useEffect(() => {
+    // Hidden: no poll. Shown again: load only if the last one is due, so
+    // switching windows back and forth does not refetch every time.
+    if (!visible) return
     let alive = true
-    const load = () => getJSON('/api/usage', 60000).then(d => { if (alive && d && !d.error) setU(d) }).catch(() => {})
-    load()
-    const t = setInterval(load, USAGE_POLL_MS)
-    return () => { alive = false; clearInterval(t) }
-  }, [])
+    const load = () => {
+      loadedAt.current = Date.now()
+      getJSON('/api/usage', 60000).then(d => { if (alive && d && !d.error) setU(d) }).catch(() => {})
+    }
+    const wait = Math.max(0, loadedAt.current + USAGE_POLL_MS - Date.now())
+    let t = null
+    const first = setTimeout(() => { load(); t = setInterval(load, USAGE_POLL_MS) }, wait)
+    return () => { alive = false; clearTimeout(first); clearInterval(t) }
+  }, [visible])
   if (!u) return null
   const peak = Math.max(...u.days.map(d => d.credits), 0.01)
   return (

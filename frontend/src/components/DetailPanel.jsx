@@ -1,5 +1,5 @@
 import { autoApprovePrompt } from '../state/autoApproval'
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
+import React, { Suspense, lazy, useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { errorOf } from '../api/client'
 import * as api from '../api/sessions'
@@ -7,13 +7,15 @@ import * as secretsApi from '../api/secrets'
 import * as settingsApi from '../api/settings'
 import * as cliApi from '../api/cli'
 import { useCLI } from '../hooks/useCLI'
+import { pageHidden, usePageVisible } from '../hooks/usePageVisible'
 import * as shellsApi from '../api/shells'
 import { usePasteAttachments } from '../hooks/usePasteAttachments'
 import useAutoGrow from '../hooks/useAutoGrow'
 import { PasteAttachments } from './PasteAttachments'
 import SideChat from './SideChat'
 import { DocCard } from './DocCard'
-import XtermPane from './XtermPane'
+// xterm.js is the largest library in the bundle and only the Shell pane uses it.
+const XtermPane = lazy(() => import('./XtermPane'))
 import ShellInputBar from './ShellInputBar'
 
 // ---------------------------------------------------------------------------
@@ -200,8 +202,8 @@ function StackItem({ item, index, count, sessionId, setStack, onDelete, onMove }
   )
 }
 
-// ── Composer chips — import shared defs from SettingsPanel ───────────────
-import { DEFAULT_COMPOSER_CHIPS, CHIP_MODES, validChip } from './SettingsPanel.jsx'
+// ── Composer chips — shared defs, also used by the editor in Settings ─────
+import { DEFAULT_COMPOSER_CHIPS, CHIP_MODES, validChip } from './composerChips'
 import { getProjectSettings, saveProjectSettings } from '../api/projectSettings.js'
 
 // Parse a pasted block into [{name, value}] pairs.
@@ -763,6 +765,10 @@ function EarlyComposer({ value, onChange, onSend, attachments, onPaste, onRemove
 
 // Right pane width: drag its left edge, arrow keys on the handle, double-click
 // to reset. The transcript column keeps at least RP_MAIN_MIN.
+// Pane poll while the window is hidden and auto-approve is on: a held prompt
+// waits at most this long. WebKit throttles hidden timers to about 1 s anyway.
+const HIDDEN_AUTO_APPROVE_MS = 2000
+
 const RP_MIN_W = 280
 const RP_MAX_W = 720
 const RP_DEFAULT_W = 360
@@ -848,6 +854,9 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   const loadPaneRef = useRef(null)
   const autoApproveKey = `auto-approve:${session?.id}`
   const [autoApprove, setAutoApprove] = useState(() => !!localStorage.getItem(`auto-approve:${session?.id}`))
+  // Polls that only feed the screen stop while the window is hidden (minimised
+  // or covered) and fetch once when it shows again. See usePageVisible.
+  const pageVisible = usePageVisible()
   const toggleAutoApprove = () => {
     const next = !autoApprove
     setAutoApprove(next)
@@ -1149,7 +1158,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   // In raw mode poll faster for responsive feel, but NEVER resurrect 150ms
   // on load — require the user to have the shell tab open.
   useEffect(() => {
-    if (!activeShellId || !shellShown) return
+    if (!activeShellId || !shellShown || !pageVisible) return
     let active = true
     const poll = () => shellsApi.getShellPane(activeShellId)
       .then(d => { if (!active) return; setShellSt(d); setShellPane(d.pane || '') })
@@ -1157,7 +1166,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     poll()
     const iv = setInterval(poll, shellRawMode ? 150 : 1200)
     return () => { active = false; clearInterval(iv) }
-  }, [activeShellId, shellRawMode, shellShown])
+  }, [activeShellId, shellRawMode, shellShown, pageVisible])
 
   // Auto-scroll shell pane
   useEffect(() => {
@@ -1392,6 +1401,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   useEffect(() => {
     if (effectiveView !== 'transcript') return
     if (!messagesLoaded) return  // wait for initial load
+    if (!pageVisible) return
     const activeStatus = detail?.status || session.status
     const isActive = activeStatus === 'thinking' || activeStatus === 'running' || activeStatus === 'awaiting-approval'
     // Poll while idle too, just slowly. The last line of a turn is often
@@ -1428,7 +1438,12 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     }, isActive ? 500 : 3000)
 
     return () => clearInterval(interval)
-  }, [effectiveView, messagesLoaded, session.id, session.status, detail?.status, applyTranscriptPage])
+  }, [effectiveView, messagesLoaded, session.id, session.status, detail?.status, applyTranscriptPage, pageVisible])
+
+  // Shown again: catch the transcript up now rather than at the next tick.
+  useEffect(() => {
+    if (pageVisible && messagesLoaded && effectiveView === 'transcript') syncTranscript(session.id)
+  }, [pageVisible]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ACP word-by-word streaming: open an EventSource to /stream when the
   // session is active and the ACP observer is attached. Accumulate text
@@ -1491,7 +1506,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     const ctrl = detail?.control || session.control
     const isAcp = ctrl === 'acp'
     const isManaged = ctrl === 'managed'
-    if (isAcp || !isManaged || !isWorking || effectiveView !== 'transcript') return
+    if (isAcp || !isManaged || !isWorking || effectiveView !== 'transcript' || !pageVisible) return
 
     let active = true
     const poll = () => api.getLive(session.id).then(d => {
@@ -1502,7 +1517,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     poll()
     const iv = setInterval(poll, 700)
     return () => { active = false; clearInterval(iv) }
-  }, [isWorking, effectiveView, session.id, session.control, detail?.control])
+  }, [isWorking, effectiveView, session.id, session.control, detail?.control, pageVisible])
 
   // When a session finishes a turn (goes idle/done), do one final fetch to
   // catch anything the 2s polling interval might have missed.
@@ -1715,12 +1730,18 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     // 10s (5 ticks × 2s) to catch late status corrections or resumes.
     let idleTick = 0
     const interval = setInterval(() => {
+      if (pageHidden()) return  // nothing on screen to update
       const st = lastDetailJson.current.split('|')[0]
       const idle = st === 'idle' || st === 'done' || st === 'error'
       if (!idle) { idleTick = 0; fetchDetail() }
       else if (++idleTick >= 5) { idleTick = 0; fetchDetail() }
     }, 2000)
-    return () => clearInterval(interval)
+    const onVisibility = () => { if (!pageHidden()) fetchDetail() }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [session?.id])
 
   // Reset per-session UI state when switching sessions.
@@ -1753,7 +1774,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   // One screenshot request at a time. An unbounded fetch every five seconds
   // used to occupy every browser connection when folder scans slowed down.
   useEffect(() => {
-    if (!canSend) return
+    if (!canSend || !pageVisible) return
     let stopped = false
     let timer
     let controller
@@ -1781,7 +1802,7 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
       clearTimeout(timer)
       controller?.abort()
     }
-  }, [canSend, session?.id])
+  }, [canSend, session?.id, pageVisible])
 
   // The transcript is the resting view now, so it loads whenever we land on it
   // rather than only on an explicit tab click.
@@ -1835,6 +1856,10 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
   // happening, slower when idle.
   useEffect(() => {
     if (control !== 'managed') { setPane(''); return }
+    // Hidden: stop, unless auto-approve is on. It answers prompts from this
+    // poll and nowhere else, and a covered window is the usual state while an
+    // agent works through its tools.
+    if (!pageVisible && !autoApprove) return
     let alive = true
     let loadingPane = false
     // Ask for a good deal more than fits. How tall the tmux window is and how
@@ -1887,9 +1912,11 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
     // keystroke sent to the menu.
     loadPaneRef.current = load
     const busy = sending || status === 'thinking' || status === 'running'
-    const interval = setInterval(load, busy ? pollBusyMs.current : pollIdleMs.current)
+    const every = !pageVisible ? Math.max(pollIdleMs.current, HIDDEN_AUTO_APPROVE_MS)
+      : busy ? pollBusyMs.current : pollIdleMs.current
+    const interval = setInterval(load, every)
     return () => { alive = false; clearInterval(interval); loadPaneRef.current = null }
-  }, [session.id, control, status, sending, paneRows]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session.id, control, status, sending, paneRows, pageVisible, autoApprove]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Follow the newest output, the way a terminal does — but only until the user
   // scrolls up to read something, or every poll would yank them back down.
@@ -2442,16 +2469,18 @@ function DetailPanel({ session, onClose, onTakeover, onResume, onRefresh, onSele
                   Terminal shell is not available in mobile browsers.
                 </div>
               ) : (
-                <XtermPane
-                  shellId={activeShellId}
-                  cwd={session?.cwd || '~'}
-                  active={shellShown}
-                  localToken={window._qdLocalToken || ''}
-                  onReady={() => { setShellSt(st => st ? { ...st, alive: true } : st) }}
-                  onDead={() => { setShellSt(st => st ? { ...st, alive: false } : st) }}
-                  cmdToSend={shellCmd || null}
-                  onCmdSent={() => setShellCmd('')}
-                />
+                <Suspense fallback={null}>
+                  <XtermPane
+                    shellId={activeShellId}
+                    cwd={session?.cwd || '~'}
+                    active={shellShown}
+                    localToken={window._qdLocalToken || ''}
+                    onReady={() => { setShellSt(st => st ? { ...st, alive: true } : st) }}
+                    onDead={() => { setShellSt(st => st ? { ...st, alive: false } : st) }}
+                    cmdToSend={shellCmd || null}
+                    onCmdSent={() => setShellCmd('')}
+                  />
+                </Suspense>
               )}
               <ShellInputBar
                 disabled={!shellSt?.alive}

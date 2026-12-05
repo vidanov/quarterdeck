@@ -34,5 +34,6 @@ def test_dev_token_returns_404_outside_dev_mode(monkeypatch):
 def test_every_json_response_call_site_can_resolve_the_name():
     """Guards the import against a future tidy-up that drops it again."""
     source = Path(api_mod.__file__).read_text()
-    assert "JSONResponse" in source.split("\n")[19], "import line moved — update this test"
+    assert any(line.startswith("from fastapi.responses import") and "JSONResponse" in line
+               for line in source.splitlines()), "api.py no longer imports JSONResponse"
     assert source.count("JSONResponse(") >= 19

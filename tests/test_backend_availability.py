@@ -141,3 +141,51 @@ def test_build_check_cannot_block_other_requests(tmp_path, monkeypatch):
                 await build
 
     asyncio.run(scenario())
+
+
+def test_background_scan_pauses_without_polls_and_resumes_on_one(cache, monkeypatch):
+    """The 2.5 s scan stops once nobody has read the list for a while.
+
+    It forks tmux per managed session and stats every lock file, and it ran for
+    the life of the process whether or not any window was open.
+    """
+    import time as _time
+    scans = []
+    monkeypatch.setattr(api, "_refresh_sessions_cache", lambda: scans.append(_time.time()))
+    monkeypatch.setattr(api, "_SESSIONS_BG_INTERVAL", 0.02)
+    monkeypatch.setattr(api, "_SESSIONS_IDLE_AFTER", 0.3)
+    monkeypatch.setattr(api, "_sessions_scanning", threading.Event())
+    api._sessions_scanning.set()
+    api._note_sessions_poll()
+    stop = threading.Event()
+    worker = threading.Thread(target=api._sessions_bg_refresh, args=(0, stop), daemon=True)
+    worker.start()
+    try:
+        _time.sleep(0.15)
+        assert scans, "scans while polls arrive"
+        _time.sleep(0.4)  # past the idle limit
+        assert not api._sessions_scanning.is_set()
+        paused_at = len(scans)
+        _time.sleep(0.2)
+        assert len(scans) == paused_at, "no scans while nobody polls"
+
+        api.list_sessions(True)  # a client comes back
+        _time.sleep(0.1)
+        assert len(scans) > paused_at, "the next poll wakes the scan"
+        assert api._sessions_scanning.is_set()
+    finally:
+        stop.set()
+        api._sessions_scanning.set()
+        worker.join(timeout=2)
+    assert not worker.is_alive()
+
+
+def test_poll_after_a_pause_answers_at_once(cache, monkeypatch):
+    """A woken scan never makes the poll wait: the old snapshot goes back now."""
+    old = {"sessions": [{"id": "old"}]}
+    cache.update(data=old, ts=0, dir=str(api.SESSIONS_DIR))
+    scheduled = []
+    monkeypatch.setattr(api, "_refresh_sessions_cache",
+                        lambda background=False: scheduled.append(background))
+    assert api.list_sessions(True) == old
+    assert scheduled == [True]
