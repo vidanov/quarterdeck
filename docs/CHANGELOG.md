@@ -29,6 +29,38 @@ The saved file is 2.47 MB for 5760 sessions, all of them valid on load.
 
 **Measuring**: `gilbench.py archive` builds the index from empty into `<tmp>/quarterdeck-gilbench/archive-index.json`; the new `archive-saved` mode and `warmup` load it in a fresh process. Tests: `tests/test_archive_index.py` (12), and `backend.archive_index` joined the state-isolation lists in `tests/conftest.py` and `tests/test_isolation.py`.
 
+### Stale-build banner compares with main, and says why Rebuild would refuse (roadmap 1c)
+
+**Why**: `/api/health/build` called the build stale whenever the source checkout's HEAD differed from the build's commit. A session that switched the shared checkout to its own branch raised the banner, though main had not moved. That is how the bad install of 2026-12-06 started (entry below). Since that fix, Rebuild refuses such a checkout, so the banner offered a button that could only fail.
+
+**Fix** (`backend/api.py` `health_build`, `frontend/src/App.jsx` banner):
+- The reference is `refs/heads/main`. The build is stale when main has commits the build lacks (`git merge-base --is-ancestor main <built>` fails). A build made from main, or from a branch ahead of main, is not stale. A build commit git does not know counts as stale. `stale_reason` says how many commits on main the build lacks; `changed_files` lists the files main changed since the build's base (`built...main`).
+- The response adds `main_sha`, `checkout_branch` and `rebuild_blocker`. `running_sha` stays the checkout's HEAD. In the packaged app `rebuild_blocker` is one line such as "Rebuild needs a clean main checkout; it has branch feat/x and 1 uncommitted change." (empty when Rebuild would build). The banner shows that line in place of the Rebuild button.
+- The checkout is `_REPO_ROOT`, the folder Rebuild builds, instead of a second lookup of its own that ended at the same path in the app.
+- `scripts/verify-build-fresh.sh` says "lacks commits on main" instead of "does not match the source tree".
+
+**Tests** (`tests/test_health_build.py`, 13, now against temporary git repositories instead of a mocked `git`; `test_build_check_cannot_block_other_requests` mocks `subprocess.run` now; full suite 852 passed): main moved past the build (stale, one file listed); a branch switch with a new commit in the checkout (not stale, the 2026-12-06 trigger); a build ahead of main (not stale); an unknown build commit (stale); the blocker for a branch with an uncommitted change, none for a clean main and none outside the packaged app. Vite build passes with the main checkout's `node_modules` linked in. The banner itself was not looked at in a running app.
+
+### In-app rebuild built the wrong code, installed nothing and never reopened the app (roadmap 1c)
+
+**Why**: on 2026-12-06 the stale-build banner's Rebuild was clicked twice. The first try quit the app and installed nothing. The second installed 6cf01ab (`feat/reanimate-stalled-sessions`, 2 Oct) plus another session's uncommitted files over a build of 6ca3fb1. Neither reopened the app, though the page said it would.
+
+**Root causes**:
+1. `POST /api/build/rebuild` ran `build-app.sh --install` in the main checkout as it stood: any branch, any uncommitted files. Another session had switched that checkout to its branch.
+2. The route read the script's output through a pipe, and the script quits the app to install. Quitting closed the pipe, and the script's next `echo` died of SIGPIPE before `rm` and `ditto`. Ignoring SIGPIPE alone does not help: `echo` then fails with EPIPE and `set -e` ends the script the same way.
+3. Nothing opened the app after an install.
+
+**Fix** (`backend/api.py` `build_rebuild`, `build-app.sh`, new `scripts/install-app.sh`):
+- The route refuses unless the checkout is on `main` with no uncommitted or untracked changes. It streams the reason (the branch, up to 10 changed files) and `__ERROR__`. Chosen over building a temporary worktree of main for two reasons. The build uses the checkout's `venv` and `frontend/node_modules`, which belong to whatever branch the checkout holds, so a worktree build would mix main's code with another branch's dependencies. And the banner compares with the checkout's HEAD, so a build of main would leave the banner up while the checkout sits on another branch.
+- The route passes the commit it checked as `QUARTERDECK_REBUILD_SHA`. After the build, `build-app.sh` checks branch, commit and changes again and does not install when another session changed the checkout during the build.
+- One rebuild at a time: a second click (another window, the phone) while a build runs gets a refusal with the running build's pid.
+- No pipe connects the script to the app. The route starts `build-app.sh --install` in its own session with stdout on `~/.osa-kiro/logs/rebuild-<time>.log` and streams that file to the page. When the script prints `__QUITTING__`, the route sends `__DONE__` and ends the response at once, because the app's shutdown waits up to 3 s for open responses.
+- The install moved from `build-app.sh` to `scripts/install-app.sh`. It copies the new build next to the installed one with `ditto` while the old app still runs, so a failed copy leaves the old app alone. Run from the app (`QUARTERDECK_REBUILD_FROM_APP=1`), it checks that the log can be written, then sends its output there before the quit. It quits the app and waits up to 30 s until LaunchServices no longer lists it (when osascript cannot answer, until no process runs the bundle's executable without arguments). An app still running after that is not replaced, because swapping would leave it running from a deleted bundle. It swaps the bundles by rename, puts the old bundle back if the swap fails and clears the WKWebView cache. Run from the app, it then opens the app, also after a failed swap, so the user gets an app back. Run from a terminal, it prints the `open` command instead.
+
+**Tests** (`tests/test_build_rebuild.py`, 19): the bundle-mode route against a temporary git repository: another branch, uncommitted and untracked files, a detached HEAD and a folder without git are refused without starting the build. A clean main runs a fake `build-app.sh` into the log; the stream ends at the quit line while the script keeps writing to the file for 3 s more. A second rebuild during the first is refused; a script that exits 0 without installing is reported as an error. `install-app.sh` against fake bundles, with a stand-in for osascript and open and a temporary HOME: the test closes the pipe the script prints to at the moment of the quit, as the app does, and the install still completes and opens the app. The same run without the redirect dies of SIGPIPE with the old bundle in place, which is the failure of 2026-12-06. A failing `ditto`, a failing swap and an app that does not quit each leave the old bundle in place. The real `build-app.sh` with fake `npm` and `pyinstaller` on PATH installs when the checkout did not change and refuses after a branch switch or an edit during the build. A fresh subagent reviewed the diff; its findings (osascript failure read as "quit", no guard against two builds, untested failure paths) are fixed above.
+
+**Not verified**: a real rebuild and install. Not run here: the app was in use. The installed app still has the old route until it is installed from a terminal once (roadmap 1c).
+
 ### Credits scan read about 6000 files on every refresh (roadmap 1a)
 
 **Why**: the first minutes after a launch with the Stats page open had page requests of 2 to 5 s, `/api/usage/review` at 43 to 50 s and `/api/stats` at 25 s. A `sample` of the app showed the archive warmup waiting for the GIL in 85% of its samples, the session scan in 50% and the event loop in 35%.

@@ -111,16 +111,16 @@ index rebuild 459 ms to 5 ms.
 - [ ] **Split `DetailPanel.jsx`** (3,702 lines, 76 `useState`, 44
       `useEffect`) into header, transcript, pane and composer components. For
       maintainability; its render cost measured fine.
-- [ ] **In-app rebuild.** The stale-build banner's Rebuild
-      (`POST /api/build/rebuild`) runs `build-app.sh --install` in the main
-      checkout, on whatever branch and uncommitted files it holds. On
-      2026-12-06 that installed 6cf01ab (`feat/reanimate-stalled-sessions`,
-      2 Oct) plus another session's uncommitted files over 6ca3fb1. The first
-      try installed nothing: the script quits the app, which closes the pipe
-      it prints to, and its next `echo` dies of SIGPIPE before `rm` and
-      `ditto`. Nothing relaunches the app either. Build only from a clean
-      main, write the script's output to a log file once the app quits, and
-      open the new app at the end.
+- [ ] **In-app rebuild on a real install.** Fixed in code (CHANGELOG
+      2026-12-06): Rebuild refuses unless the main checkout is a clean main,
+      the script logs to `~/.osa-kiro/logs/rebuild-<time>.log` instead of the
+      app's pipe, and the new app opens at the end. Tested only against a
+      temporary repository and fake app bundles. The installed app gets the
+      fix with the next install from a terminal. After that, the next time
+      the banner shows a Rebuild button (it shows only when main has moved
+      past the build and the checkout is a clean main): click it, check that
+      the app quits, comes back on the new commit, and that the log ends
+      with "Opening".
 - [ ] **Delivery history retention.** `~/.osa-kiro/delivery` holds 6.6 GB,
       mostly daily files from August and September of up to 697 MB each.
       Decide retention with the owner before deleting anything, then add a

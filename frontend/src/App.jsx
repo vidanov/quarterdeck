@@ -2093,13 +2093,19 @@ export default function App() {
       {buildHealth?.stale && !buildHealth?.dev_mode && buildHealth?.stale_reason !== dismissedBuildHash && (
         <div className="stale-build-banner">
           <span className="stale-build-icon">⚠</span>
-          <span className="stale-build-msg">
-            Running build is behind source
+          <span className="stale-build-msg" title={buildHealth.stale_reason}>
+            Running build is behind main
             {buildHealth.changed_files?.length > 0 && (
-              <> — {buildHealth.changed_files.length} file{buildHealth.changed_files.length !== 1 ? 's' : ''} changed since built commit</>
+              <>: {buildHealth.changed_files.length} file{buildHealth.changed_files.length !== 1 ? 's' : ''} changed on main since the build</>
             )}
           </span>
-          <button
+          {/* Rebuild builds only a clean main checkout; say why it would refuse
+              instead of offering a button that fails. */}
+          {buildHealth.rebuild_blocker && !rebuilding ? (
+            <span className="stale-build-blocked" title={buildHealth.rebuild_blocker}>
+              {buildHealth.rebuild_blocker}
+            </span>
+          ) : <button
             className="stale-build-action"
             disabled={rebuilding}
             onClick={() => {
@@ -2135,7 +2141,7 @@ export default function App() {
             }}
           >
             {rebuilding ? 'Building…' : 'Rebuild →'}
-          </button>
+          </button>}
           <button
             className="stale-build-dismiss"
             title="Dismiss until next change"

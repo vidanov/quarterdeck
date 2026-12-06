@@ -606,6 +606,15 @@ body {
   opacity: 0.6;
   cursor: default;
 }
+.stale-build-blocked {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 50%;
+  opacity: 0.75;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .stale-build-dismiss {
   flex-shrink: 0;
   background: transparent;
