@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build Quarterdeck as a native macOS .app bundle
 #   --install   replace /Applications/Quarterdeck.app with the build
+#               (scripts/install-app.sh; see there for running it from the app)
 set -e
 cd "$(dirname "$0")"
 
@@ -87,7 +88,7 @@ if [ -d "$APP_PATH" ]; then
     echo ""
     echo "✅ Built: $APP_PATH ($SIZE)"
     echo "   Run:     open $APP_PATH"
-    echo "   Install: ./build-app.sh --install   (or: osascript -e 'quit app \"Quarterdeck\"'; rm -rf /Applications/Quarterdeck.app && ditto $APP_PATH /Applications/Quarterdeck.app)"
+    echo "   Install: ./build-app.sh --install   (or: scripts/install-app.sh $APP_PATH)"
     echo ""
     echo "   Do not use 'cp -r' into an existing install: it follows symlinks,"
     echo "   and this bundle has them (Python.framework/Versions/Current, the"
@@ -95,52 +96,32 @@ if [ -d "$APP_PATH" ]; then
     echo "   symlink and reports 'Not a directory' for each one. It also leaves"
     echo "   files from the previous build behind. Replace the bundle instead."
     echo ""
-    if [ "$INSTALL" = "1" ]; then
-        # Quit first: replacing the bundle of a running app leaves it running
-        # from a directory that no longer exists.
-        echo "  → Quitting a running Quarterdeck, if any..."
-        osascript -e 'quit app "Quarterdeck"' 2>/dev/null || true
-        sleep 1
-        # Replace rather than merge. `ditto` handles the symlinks and the code
-        # signature correctly, and the rm makes sure nothing from the previous
-        # build survives — a stale `snapshots.json` from an older layout is
-        # exactly what turned up in the last install.
-        echo "  → Installing to /Applications/Quarterdeck.app..."
-        rm -rf /Applications/Quarterdeck.app
-        ditto "$APP_PATH" /Applications/Quarterdeck.app
-        # Clear the WKWebView JS cache so the new bundle's JS is not masked by
-        # a cached version of the old one. Without this, relaunching after an
-        # install can show the previous build's behaviour until the cache
-        # naturally expires — which does not happen on a fresh open.
-        echo "  → Clearing WKWebView cache..."
-        for CACHE_DIR in \
-            "$HOME/Library/Caches/com.vidanov.quarterdeck" \
-            "$HOME/Library/Caches/Quarterdeck" \
-            "$HOME/Library/WebKit/com.vidanov.quarterdeck" \
-            "$HOME/Library/WebKit/Quarterdeck"; do
-            if [ -d "$CACHE_DIR" ]; then
-                find "$CACHE_DIR" -name "*.js" -delete 2>/dev/null || true
-                find "$CACHE_DIR" -name "*.sqlite*" -delete 2>/dev/null || true
-            fi
-        done
-        # PyInstaller also emits an onedir build next to the bundle, and a copy
-        # of *that* in /Applications is a working Quarterdeck with no Info.plist
-        # — so it takes port 19418 while having no bundle identity, which means
-        # the running-instance lookup cannot see it and the next launch shows a
-        # port-clash alert instead of raising the window. Found exactly that.
-        if [ -d /Applications/Quarterdeck ] && [ ! -d /Applications/Quarterdeck/Contents ]; then
-            echo ""
-            echo "⚠️  /Applications/Quarterdeck (no .app) also exists — the onedir"
-            echo "   build. It will fight this one for port 19418 and cannot be"
-            echo "   brought to the front, because it has no bundle identity."
-            echo "   Remove it:  rm -rf /Applications/Quarterdeck"
-        fi
-        echo "✅ Installed. Remote serving runs in its own process, so restart it"
-        echo "   from Settings → Remote access to pick up backend changes."
-    fi
     echo "Requires tmux and kiro-cli on PATH (brew install tmux)."
     echo "On first run macOS will ask to allow controlling Finder/Terminal —"
     echo "that is used for the default directory and terminal hand-off only."
+    # The install comes last: run from the app, it quits the app that reads
+    # this output (see scripts/install-app.sh).
+    if [ "$INSTALL" = "1" ]; then
+        if [ -n "${QUARTERDECK_REBUILD_SHA:-}" ]; then
+            # POST /api/build/rebuild checked that this checkout was a clean
+            # main at this commit before it started the build. Check again:
+            # another session may have switched branch or edited files while
+            # the build ran, and then the bundle holds a mix.
+            NOW_SHA=$(git rev-parse HEAD)
+            NOW_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+            NOW_DIRTY=$(git --no-optional-locks status --porcelain)
+            if [ "$NOW_SHA" != "$QUARTERDECK_REBUILD_SHA" ] || [ "$NOW_BRANCH" != "main" ] || [ -n "$NOW_DIRTY" ]; then
+                echo "❌ The checkout changed during the build. Not installing."
+                echo "   Started at main ${QUARTERDECK_REBUILD_SHA:0:7}, now $NOW_BRANCH ${NOW_SHA:0:7}."
+                if [ -n "$NOW_DIRTY" ]; then
+                    echo "   Uncommitted changes:"
+                    printf '%s\n' "$NOW_DIRTY" | head -10 | sed 's/^/     /'
+                fi
+                exit 1
+            fi
+        fi
+        scripts/install-app.sh "$APP_PATH"
+    fi
 else
     echo "❌ Build failed — no .app produced"
     exit 1

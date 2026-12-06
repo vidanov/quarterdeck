@@ -714,22 +714,125 @@ def dev_token(request: Request):
     return {"token": token, "dev": True}
 
 
+# The rebuild's log, kept after the app quits: install-app.sh writes the end of
+# the install there once the app it was started from is gone.
+_REBUILD_LOG_DIR = STATE_DIR / "logs"
+# The line scripts/install-app.sh prints just before it quits the app.
+_REBUILD_QUITTING = "__QUITTING__"
+_REBUILD_POLL_S = 0.2
+# The running build, so a second click (another window, the phone) does not
+# start a second build-app.sh in the same checkout.
+_rebuild_lock = threading.Lock()
+_rebuild_proc = None
+
+
+def _rebuild_checkout(repo: Path) -> dict:
+    """Branch, commit and uncommitted changes of the checkout a rebuild builds."""
+    def git(*args):
+        r = subprocess.run(["git", *args], cwd=str(repo), capture_output=True,
+                           text=True, timeout=10)
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.strip() or f"git {args[0]} failed")
+        return r.stdout
+    try:
+        return {
+            "branch": git("rev-parse", "--abbrev-ref", "HEAD").strip(),
+            "sha": git("rev-parse", "HEAD").strip(),
+            # No optional locks: other sessions may be working in this checkout.
+            "changes": [l for l in git("--no-optional-locks", "status", "--porcelain").splitlines() if l],
+        }
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+def _rebuild_refusal(repo: Path, checkout: dict) -> str:
+    """Why the in-app rebuild must not build this checkout, or "" when it may.
+
+    build-app.sh builds the checkout as it stands. On 2026-12-06 the main
+    checkout was on another session's two-month-old branch with that session's
+    uncommitted files, and the rebuild installed exactly that over a current
+    build. The rebuild now builds only a clean main.
+    """
+    head = "✗ Rebuild refused: it builds only a clean main checkout.\n"
+    if "error" in checkout:
+        return f"{head}  Could not read the git state of {repo}: {checkout['error']}\n"
+    lines = []
+    if checkout["branch"] != "main":
+        where = "a detached HEAD" if checkout["branch"] == "HEAD" else f"branch {checkout['branch']}"
+        lines.append(f"  {repo} is on {where} at {checkout['sha'][:7]}, not main.\n")
+    if checkout["changes"]:
+        n = len(checkout["changes"])
+        lines.append(f"  It has {n} uncommitted change{'s' if n != 1 else ''}:\n")
+        lines += [f"    {c}\n" for c in checkout["changes"][:10]]
+        if n > 10:
+            lines.append(f"    … and {n - 10} more\n")
+    if not lines:
+        return ""
+    lines.append("  Commit or move that work (a worktree keeps it out of this checkout),"
+                 " switch the checkout to main, then click Rebuild again.\n")
+    return head + "".join(lines)
+
+
+def _follow_rebuild_log(log_path: Path, proc):
+    """Yield the build's log lines as they are written, until the script exits
+    or says it is about to quit the app."""
+    with open(log_path, "r", encoding="utf-8", errors="replace") as log:
+        partial = ""
+        while True:
+            chunk = log.readline()
+            if chunk:
+                partial += chunk
+                if not partial.endswith("\n"):
+                    continue
+                line, partial = partial, ""
+                if line.strip() == _REBUILD_QUITTING:
+                    yield ("✓ Built. Quarterdeck quits now, installs the new build and opens"
+                           " it again.\n")
+                    yield f"  The rest of the log: {log_path}\n"
+                    yield "__DONE__\n"
+                    # Return at once: the app's shutdown waits for open
+                    # responses, and the script is about to quit the app.
+                    return
+                yield line
+                continue
+            if proc.poll() is not None:
+                rest = partial + log.read()
+                if rest:
+                    yield rest if rest.endswith("\n") else rest + "\n"
+                break
+            time.sleep(_REBUILD_POLL_S)
+    if proc.returncode == 0:
+        # Run from the app, a successful --install always prints the quit
+        # line first, so this is a script that did not install.
+        yield f"✗ build-app.sh ended without installing. Log: {log_path}\n"
+        yield "__ERROR__\n"
+    else:
+        yield f"✗ build-app.sh --install failed (exit {proc.returncode}). Log: {log_path}\n"
+        yield "__ERROR__\n"
+
+
 @app.post("/api/build/rebuild")
 def build_rebuild():
-    """Rebuild the frontend (and restart) to clear a stale-build banner.
+    """Rebuild to clear a stale-build banner.
 
     Repo mode (not frozen): runs ``npm run build`` then restarts via
     ``os.execv`` so the new frontend/dist is served immediately.
 
-    Bundle mode (frozen .app): launches ``./build-app.sh --install`` in a
-    detached subprocess (it quits the running app itself) and returns
-    immediately.
+    Bundle mode (frozen .app): refuses unless the source checkout is on main
+    with no uncommitted changes (see _rebuild_refusal). Otherwise runs
+    ``./build-app.sh --install`` in its own session with its output in
+    ``~/.osa-kiro/logs/rebuild-<time>.log`` and streams that file. No pipe
+    connects the script to the app: the script quits the app to install, and
+    a pipe would break under it (scripts/install-app.sh says how that ended).
+    The script re-checks the checkout before it installs, installs, and opens
+    the new app.
 
     Streams progress lines terminated by ``__DONE__`` or ``__ERROR__``.
     """
     bundled = getattr(sys, "frozen", False)
 
     def _stream():
+        global _rebuild_proc
         def _run_step(label, *args, cwd=None):
             yield f"▶ {label}\n"
             proc = subprocess.Popen(
@@ -749,31 +852,43 @@ def build_rebuild():
 
         try:
             if bundled:
-                # Bundle mode: run build-app.sh --install and stream its output.
-                # The script calls `quit app "Quarterdeck"` which terminates this
-                # process, so we stream output until the pipe closes (process exits
-                # or kills us). Only emit __DONE__ if the script exits 0 first.
                 build_sh = _REPO_ROOT / "build-app.sh"
                 if not build_sh.exists():
-                    yield "✗ build-app.sh not found\n__ERROR__\n"
+                    yield f"✗ build-app.sh not found in {_REPO_ROOT}\n__ERROR__\n"
                     return
-                proc = subprocess.Popen(
-                    ["bash", str(build_sh), "--install"],
-                    cwd=str(_REPO_ROOT),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    start_new_session=True,
-                )
-                for line in proc.stdout:
-                    yield line
-                proc.wait()
-                if proc.returncode == 0:
-                    yield "✓ Build complete. App will relaunch shortly.\n"
-                    yield "__DONE__\n"
-                else:
-                    yield f"✗ build-app.sh --install failed (exit {proc.returncode})\n"
+                checkout = _rebuild_checkout(_REPO_ROOT)
+                refusal = _rebuild_refusal(_REPO_ROOT, checkout)
+                if refusal:
+                    yield refusal
                     yield "__ERROR__\n"
+                    return
+                _REBUILD_LOG_DIR.mkdir(parents=True, exist_ok=True)
+                log_path = _REBUILD_LOG_DIR / f"rebuild-{time.strftime('%Y%m%d-%H%M%S')}.log"
+                env = {
+                    **os.environ,
+                    "QUARTERDECK_REBUILD_FROM_APP": "1",
+                    "QUARTERDECK_REBUILD_LOG": str(log_path),
+                    "QUARTERDECK_REBUILD_SHA": checkout["sha"],
+                }
+                with _rebuild_lock:
+                    if _rebuild_proc is not None and _rebuild_proc.poll() is None:
+                        yield (f"✗ A rebuild is already running (pid {_rebuild_proc.pid})."
+                               f" Its log is in {_REBUILD_LOG_DIR}.\n__ERROR__\n")
+                        return
+                    with open(log_path, "ab") as log:
+                        _rebuild_proc = proc = subprocess.Popen(
+                            ["bash", str(build_sh), "--install"],
+                            cwd=str(_REPO_ROOT),
+                            stdin=subprocess.DEVNULL,
+                            stdout=log,
+                            stderr=subprocess.STDOUT,
+                            env=env,
+                            # Its own session: it outlives the app it quits.
+                            start_new_session=True,
+                        )
+                yield f"▶ Building main at {checkout['sha'][:7]} from {_REPO_ROOT}\n"
+                yield f"  Log: {log_path}\n"
+                yield from _follow_rebuild_log(log_path, proc)
             else:
                 # Repo mode: rebuild frontend then restart in-place.
                 yield from _run_step(
