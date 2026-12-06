@@ -1,6 +1,7 @@
 #!/bin/bash
-# verify-build-fresh.sh — check that the running Quarterdeck app matches the
-# source tree before claiming any fix is done.
+# verify-build-fresh.sh — check that the running Quarterdeck app contains
+# main before claiming any fix is done (/api/health/build compares the
+# app's build stamp with refs/heads/main, not the checkout's HEAD).
 #
 # Exit codes:
 #   0 — build is fresh (stale: false)
@@ -40,7 +41,7 @@ UPTIME=$(echo "$RESPONSE"| python3 -c "import sys,json; d=json.load(sys.stdin); 
 if [ "$STALE" = "True" ] || [ "$STALE" = "true" ]; then
     echo ""
     echo "════════════════════════════════════════════════════════════════"
-    echo "  ✗  STALE BUILD — the running app does not match the source tree"
+    echo "  ✗  STALE BUILD — the running app lacks commits on main"
     echo "     Reason:  ${REASON:-source changed}"
     [ -n "$FILES" ] && echo "     Files:   $FILES"
     echo "     SHA:     $SHA  |  uptime: ${UPTIME}s"

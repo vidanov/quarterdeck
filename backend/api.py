@@ -600,17 +600,55 @@ def _load_build_stamp() -> dict:
     return stamp if isinstance(stamp, dict) else {}
 
 
+def _git_run(repo: Path, *args, timeout: float = 3):
+    """Run git in repo; returns the CompletedProcess, or None if git could not run."""
+    try:
+        return subprocess.run(["git", *args], cwd=str(repo), capture_output=True,
+                              text=True, timeout=timeout)
+    except Exception:
+        return None
+
+
+def _rebuild_blocker(checkout: dict) -> str:
+    """One line on why Rebuild would refuse this checkout, or "" when it would build.
+
+    The short form of _rebuild_refusal, for the banner."""
+    if "error" in checkout:
+        return "Rebuild cannot read the source checkout's git state."
+    parts = []
+    if checkout["branch"] != "main":
+        parts.append("a detached HEAD" if checkout["branch"] == "HEAD"
+                     else f"branch {checkout['branch']}")
+    n = len(checkout["changes"])
+    if n:
+        parts.append(f"{n} uncommitted change{'s' if n != 1 else ''}")
+    if not parts:
+        return ""
+    return f"Rebuild needs a clean main checkout; it has {' and '.join(parts)}."
+
+
 @app.get("/api/health/build")
 def health_build():
-    """Compare running build stamp against current source tree.
+    """Is the running build behind main?
 
-    Returns stale=true when git HEAD has moved since the build that is running
-    was made (the stamp bundled with the app, see _build_stamp_path).
+    stale=true when refs/heads/main has commits the running build does not
+    contain. The build is described by the stamp bundled with the app (see
+    _build_stamp_path). Main, not the checkout's HEAD, is the reference: Rebuild
+    builds only a clean main (see _rebuild_refusal), and comparing with HEAD
+    raised the banner whenever a session switched the shared checkout to its
+    own branch. That is how the bad install of 2026-12-06 started. A build that
+    contains main (made from main or from a branch ahead of it) is not stale.
+
+    rebuild_blocker says, in one line, why Rebuild would refuse the checkout
+    right now ("" when it would build). Only set in the packaged app; in a
+    source checkout Rebuild runs `npm run build` there.
+
     This endpoint is the single self-check an agent should call before claiming
     a Quarterdeck fix is done.
     """
-    # 1. Load the stamp written at build time
     stamp = _load_build_stamp()
+    bundled = getattr(sys, "frozen", False)
+    dev_mode = bool(os.environ.get("DECK_DEV"))
 
     if not stamp:
         return {
@@ -618,80 +656,59 @@ def health_build():
             "stale_reason": "no build stamp found — run ./build-app.sh to generate one",
             "stamp_missing": True,
             "uptime_s": int(time.time() - _start_time),
-            "dev_mode": bool(os.environ.get("DECK_DEV")),
-            "bundle_mode": getattr(sys, "frozen", False),
+            "dev_mode": dev_mode,
+            "bundle_mode": bundled,
         }
 
-    # 2. Determine repo root — try git, fallback to stamp path parent
-    try:
-        repo_root_str = subprocess.check_output(
-            ["git", "rev-parse", "--show-toplevel"],
-            text=True, stderr=subprocess.DEVNULL,
-            cwd=str(Path.home()),
-            timeout=3,
-        ).strip()
-        repo_root = Path(repo_root_str)
-        # Verify it looks like the right repo
-        if not (repo_root / "backend" / "api.py").exists():
-            repo_root = None
-    except Exception:
-        repo_root = None
+    repo = _REPO_ROOT
+    built = stamp.get("git_sha") or ""
 
-    # Fallback: try the common checkout locations
-    if repo_root is None:
-        for loc in [
-            Path.home() / "Documents" / "PROJECTS" / "PERSONAL" / "osa-kiro",
-            Path.home() / "osa-kiro",
-        ]:
-            if (loc / "backend" / "api.py").exists():
-                repo_root = loc
-                break
+    def out(*args):
+        r = _git_run(repo, *args)
+        return r.stdout.strip() if r is not None and r.returncode == 0 else ""
 
-    # 3. Get current git HEAD
-    try:
-        running_sha = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"],
-            text=True, stderr=subprocess.DEVNULL,
-            cwd=str(repo_root) if repo_root else str(Path.home()),
-            timeout=3,
-        ).strip()
-    except Exception:
-        running_sha = stamp.get("git_sha", "")
+    main_sha = out("rev-parse", "--verify", "--quiet", "refs/heads/main^{commit}")
+    head_sha = out("rev-parse", "HEAD")
 
-    # 4. Compare content hashes against stamp (works when no git or dirty tree)
     changed_files: list[str] = []
     stale_reason = ""
+    if built and main_sha and main_sha != built:
+        r = _git_run(repo, "merge-base", "--is-ancestor", main_sha, built)
+        # 0: the build contains main. 1: it does not. Other: git does not
+        # know the built commit, so it cannot contain main either.
+        if r is None or r.returncode != 0:
+            behind = out("rev-list", "--count", f"{built}..{main_sha}")
+            missing = (f"{behind} commit{'s' if behind != '1' else ''} on main"
+                       if behind else "main's latest commits")
+            stale_reason = (f"build lacks {missing}: built at "
+                            f"{stamp.get('git_short') or built[:7]}, main now at {main_sha[:7]}")
+            # Files main changed since the build's base (three dots).
+            diff = out("diff", "--name-only", f"{built}...{main_sha}")
+            changed_files = [f for f in diff.splitlines() if f][:10]
 
-    if running_sha and stamp.get("git_sha") and running_sha != stamp["git_sha"]:
-        stale_reason = f"git HEAD moved: built at {stamp.get('git_short', stamp['git_sha'][:7])}, now at {running_sha[:7]}"
-        # Show which files changed between the two commits
-        if repo_root and not changed_files:
-            try:
-                diff_out = subprocess.check_output(
-                    ["git", "diff", "--name-only", stamp["git_sha"], running_sha],
-                    text=True, stderr=subprocess.DEVNULL,
-                    cwd=str(repo_root),
-                    timeout=3,
-                ).strip()
-                changed_files = [f for f in diff_out.splitlines() if f][:10]
-            except Exception:
-                pass
+    rebuild_blocker = ""
+    checkout = {}
+    if bundled:
+        checkout = _rebuild_checkout(repo)
+        rebuild_blocker = _rebuild_blocker(checkout)
 
-    stale = bool(stale_reason)
-    dev_mode = bool(os.environ.get("DECK_DEV"))
     return {
-        "built_at":      stamp.get("built_at"),
-        "git_sha":       stamp.get("git_sha"),
-        "git_short":     stamp.get("git_short"),
-        "git_branch":    stamp.get("git_branch"),
-        "dirty":         stamp.get("dirty", False),
-        "running_sha":   running_sha,
-        "stale":         stale,
-        "stale_reason":  stale_reason,
-        "changed_files": changed_files,
-        "uptime_s":      int(time.time() - _start_time),
-        "dev_mode":      dev_mode,
-        "bundle_mode":   getattr(sys, "frozen", False),
+        "built_at":        stamp.get("built_at"),
+        "git_sha":         stamp.get("git_sha"),
+        "git_short":       stamp.get("git_short"),
+        "git_branch":      stamp.get("git_branch"),
+        "dirty":           stamp.get("dirty", False),
+        "main_sha":        main_sha,
+        # The source checkout's HEAD, which may be any branch.
+        "running_sha":     head_sha,
+        "checkout_branch": checkout.get("branch"),
+        "rebuild_blocker": rebuild_blocker,
+        "stale":           bool(stale_reason),
+        "stale_reason":    stale_reason,
+        "changed_files":   changed_files,
+        "uptime_s":        int(time.time() - _start_time),
+        "dev_mode":        dev_mode,
+        "bundle_mode":     bundled,
     }
 
 

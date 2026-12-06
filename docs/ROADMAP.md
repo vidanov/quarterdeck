@@ -115,15 +115,10 @@ index rebuild 459 ms to 5 ms.
       app's pipe, and the new app opens at the end. Tested only against a
       temporary repository and fake app bundles. The installed app gets the
       fix with the next install from a terminal. After that, the next time
-      the banner shows with the checkout on a clean main: click Rebuild,
-      check that the app quits, comes back on the new commit, and that the
-      log ends with "Opening".
-- [ ] **Stale banner follows the checkout's HEAD.** `/api/health/build`
-      compares the running build with whatever the main checkout has checked
-      out. A session that switches that checkout to its branch raises the
-      banner, and Rebuild then refuses. That is how 2026-12-06 started.
-      Compare with `main` instead, or say in the banner that the checkout is
-      not on a clean main and hide Rebuild.
+      the banner shows a Rebuild button (it shows only when main has moved
+      past the build and the checkout is a clean main): click it, check that
+      the app quits, comes back on the new commit, and that the log ends
+      with "Opening".
 - [ ] **Delivery history retention.** `~/.osa-kiro/delivery` holds 6.6 GB,
       mostly daily files from August and September of up to 697 MB each.
       Decide retention with the owner before deleting anything, then add a

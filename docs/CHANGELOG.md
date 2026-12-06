@@ -6,6 +6,18 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-06
 
+### Stale-build banner compares with main, and says why Rebuild would refuse (roadmap 1c)
+
+**Why**: `/api/health/build` called the build stale whenever the source checkout's HEAD differed from the build's commit. A session that switched the shared checkout to its own branch raised the banner, though main had not moved. That is how the bad install of 2026-12-06 started (entry below). Since that fix, Rebuild refuses such a checkout, so the banner offered a button that could only fail.
+
+**Fix** (`backend/api.py` `health_build`, `frontend/src/App.jsx` banner):
+- The reference is `refs/heads/main`. The build is stale when main has commits the build lacks (`git merge-base --is-ancestor main <built>` fails). A build made from main, or from a branch ahead of main, is not stale. A build commit git does not know counts as stale. `stale_reason` says how many commits on main the build lacks; `changed_files` lists the files main changed since the build's base (`built...main`).
+- The response adds `main_sha`, `checkout_branch` and `rebuild_blocker`. `running_sha` stays the checkout's HEAD. In the packaged app `rebuild_blocker` is one line such as "Rebuild needs a clean main checkout; it has branch feat/x and 1 uncommitted change." (empty when Rebuild would build). The banner shows that line in place of the Rebuild button.
+- The checkout is `_REPO_ROOT`, the folder Rebuild builds, instead of a second lookup of its own that ended at the same path in the app.
+- `scripts/verify-build-fresh.sh` says "lacks commits on main" instead of "does not match the source tree".
+
+**Tests** (`tests/test_health_build.py`, 13, now against temporary git repositories instead of a mocked `git`; `test_build_check_cannot_block_other_requests` mocks `subprocess.run` now; full suite 852 passed): main moved past the build (stale, one file listed); a branch switch with a new commit in the checkout (not stale, the 2026-12-06 trigger); a build ahead of main (not stale); an unknown build commit (stale); the blocker for a branch with an uncommitted change, none for a clean main and none outside the packaged app. Vite build passes with the main checkout's `node_modules` linked in. The banner itself was not looked at in a running app.
+
 ### In-app rebuild built the wrong code, installed nothing and never reopened the app (roadmap 1c)
 
 **Why**: on 2026-12-06 the stale-build banner's Rebuild was clicked twice. The first try quit the app and installed nothing. The second installed 6cf01ab (`feat/reanimate-stalled-sessions`, 2 Oct) plus another session's uncommitted files over a build of 6ca3fb1. Neither reopened the app, though the page said it would.

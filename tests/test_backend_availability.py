@@ -1,5 +1,6 @@
 """Regressions for the September 11 request pile-up and deletion failures."""
 import asyncio
+import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -119,13 +120,13 @@ def test_build_check_cannot_block_other_requests(tmp_path, monkeypatch):
     monkeypatch.setenv("DECK_DEV", "1")
     entered, release = threading.Event(), threading.Event()
 
-    def slow_git(*args, **kwargs):
+    def slow_git(cmd, *args, **kwargs):
         assert kwargs["timeout"] == 3
         entered.set()
         release.wait(3)
-        return "abc"
+        return subprocess.CompletedProcess(cmd, 0, "abc", "")
 
-    monkeypatch.setattr(api.subprocess, "check_output", slow_git)
+    monkeypatch.setattr(api.subprocess, "run", slow_git)
 
     async def scenario():
         transport = httpx.ASGITransport(app=api.app, client=("127.0.0.1", 1234))
