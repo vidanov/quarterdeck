@@ -7,17 +7,22 @@ usage (from the repo root): venv/bin/python scripts/perf/gilbench.py <mode>
   delivery              delivery index load and pass on a temp copy of index.json
   projects-cold-worker  as projects-cold, in the scan worker process
   search-worker         as search, in the scan worker process
-  archive               archive index from empty, as the first pass after launch
+  archive               archive index from empty, as the first launch with no
+                        saved index; saves it to the bench copy (below)
+  archive-saved         archive index loaded from the bench copy, as a launch
+                        after one that saved it (run `archive` first)
   usage                 credits per day on a temp copy of usage-days.json
   stats                 session statistics ("all") after a warm archive index
   warmup                archive-warmup without its 45 s sleep: archive, usage,
-                        stats, one line per step
+                        stats, one line per step; uses the bench copy of the
+                        archive index as it is (run `archive` first)
 
 A ticker thread sleeps 5 ms in a loop; its lateness is the time it could not
 run, which is what a request on the server's event loop would wait. Reads the
 real ~/.kiro sessions and ~/.osa-kiro/delivery; writes temp files, except
 `projects`, which saves ~/.osa-kiro/projects-counts.json when counts changed,
-as the app does.
+as the app does. The archive index goes to <tmp>/quarterdeck-gilbench/, kept
+between runs so a fresh process can load it.
 """
 import os, sys, threading, time, tempfile, pathlib, statistics
 sys.path.insert(0, os.getcwd())
@@ -29,7 +34,14 @@ def ticker():
         t = time.perf_counter(); time.sleep(0.005)
         late.append(time.perf_counter() - t - 0.005)
 import backend.api as api
-from backend import search, delivery_index
+from backend import search, delivery_index, archive_index
+bench = pathlib.Path(tempfile.gettempdir()) / "quarterdeck-gilbench"
+bench.mkdir(exist_ok=True)
+archive_index.CACHE_FILE = bench / "archive-index.json"
+if which == "archive":
+    archive_index.CACHE_FILE.unlink(missing_ok=True)
+elif which in ("archive-saved", "warmup") and not archive_index.CACHE_FILE.exists():
+    sys.exit(f"no saved archive index at {archive_index.CACHE_FILE}: run `archive` first")
 th = threading.Thread(target=ticker, daemon=True); th.start(); time.sleep(0.2); late.clear()
 t0 = time.perf_counter()
 if which == "projects":
@@ -77,8 +89,9 @@ elif which in ("usage", "stats", "warmup"):
             print(f"  {name}: {time.perf_counter() - ts:.2f} s; lateness p50 "
                   f"{statistics.median(part)*1000:.1f} ms, max {part[-1]*1000:.0f} ms, "
                   f"over 50 ms: {sum(1 for x in part if x > 0.05)}")
-elif which == "archive":
-    api._archive_snapshot()
+elif which in ("archive", "archive-saved"):
+    n = len(api._archive_snapshot())
+    print(f"entries: {n}; saved index {archive_index.CACHE_FILE.stat().st_size / 1e6:.2f} MB")
 elif which == "delivery":
     idx = delivery_index.DeliveryIndex(api.DELIVERY_DIR)
     idx.cache = pathlib.Path(tempfile.mkdtemp()) / "index.json"

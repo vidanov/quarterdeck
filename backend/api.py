@@ -40,6 +40,7 @@ from . import shell
 from . import tmux_manager as tmux
 from . import v3 as v3mod
 from . import usage as usage_mod
+from . import archive_index
 from . import remote_usage
 from . import scan_worker
 from . import experiments
@@ -195,8 +196,10 @@ async def lifespan(_app: FastAPI):
             get_projects()
         except Exception:
             pass
-    # The archive index parses every session file once (about 8 s). Later, so
-    # it does not compete with the first session polls after launch.
+    # The archive index is saved (backend/archive_index.py): with the file a
+    # pass only stats the session files (0.1 s for 5760). Without it, on the
+    # first launch, it parses every one (16 to 40 s). Later, so that pass does
+    # not compete with the first session polls after launch.
     def _warm_archive_index():
         time.sleep(45)
         try:
@@ -9628,7 +9631,9 @@ def get_stats(period: str = "all", date_from: str = "", date_to: str = ""):
     """Session statistics. Answers from the last result for these arguments;
     one older than STATS_MAX_AGE is refreshed in the background, so the page
     opens at once and shows fresh figures on its next visit. Computing takes
-    1-3 s warm and about 25 s on a cold archive index."""
+    about 1 s, the first call after launch included: the archive index loads
+    from its saved file. With no saved index it parses every session file
+    first (16 to 40 s)."""
     key = (period, date_from, date_to)
     with _stats_results_lock:
         hit = _stats_results.get(key)
@@ -11194,18 +11199,17 @@ def sync_remote_machines(host: str | None = None):
 
 
 # --- Archive search ---
-# The archive holds thousands of session files (5345 V1 json files, 1.6 GB, on
-# the author's Mac). Reading and parsing every one on every search took 18-34 s
-# per request, held the GIL, and starved the tmux polls into timeouts. The index
-# keeps the few fields search needs per file, keyed by mtime, so a search only
-# stats the files and re-reads the ones that changed. One lock: concurrent
-# searches wait for one refresh instead of each scanning the disk.
-_archive_index_lock = threading.Lock()
-_archive_index: dict[str, dict] = {}
+# The index of every session file's title, folder and dates lives in
+# backend/archive_index.py, saved to ~/.osa-kiro so a launch only stats the
+# files. The builders stay here, next to the metadata readers they use.
+archive_index.CACHE_FILE = STATE_DIR / "archive-index.json"
+_archive_index = archive_index.index  # one dict; tests clear it through this name
 
 
 def _archive_entry_v1(session_id: str) -> dict | None:
-    meta = read_metadata(session_id)
+    # Read-only and uncopied, and kept out of the metadata pool: a pass over
+    # every file would evict it, and copying each parse cost 5.6 s of 32.
+    meta = _read_metadata_view(session_id)
     if not meta:
         return None
     # Title without the deck rename: renames live in names.json and are applied
@@ -11236,36 +11240,17 @@ def _archive_entry_v3(session_id: str) -> dict | None:
     }
 
 
+def _archive_entry(session_id: str, fmt: str) -> dict | None:
+    return _archive_entry_v1(session_id) if fmt == "v1" else _archive_entry_v3(session_id)
+
+
 def _archive_snapshot() -> list[dict]:
     """Every archived session, newest file first, refreshed by mtime."""
     files: list[tuple[str, Path, str]] = [
         (f.stem, f, "v1") for f in SESSIONS_DIR.glob("*.json")
     ]
     files += [(sid, d / "session.json", "v3") for sid, d in v3mod.all_v3_sessions()]
-    with _archive_index_lock:
-        live: set[str] = set()
-        for sid, path, fmt in files:
-            try:
-                st = path.stat()
-            except OSError:
-                continue
-            # mtime and size: two writes inside one clock tick keep the mtime.
-            mtime, size = st.st_mtime, st.st_size
-            live.add(sid)
-            hit = _archive_index.get(sid)
-            if hit and hit["mtime"] == mtime and hit.get("size") == size:
-                continue
-            entry = _archive_entry_v1(sid) if fmt == "v1" else _archive_entry_v3(sid)
-            if entry is None:
-                _archive_index.pop(sid, None)
-                continue
-            entry["id"] = sid
-            entry["mtime"] = mtime
-            entry["size"] = size
-            _archive_index[sid] = entry
-        for sid in [k for k in _archive_index if k not in live]:
-            del _archive_index[sid]
-        return sorted(_archive_index.values(), key=lambda e: e["mtime"], reverse=True)
+    return archive_index.snapshot(files, _archive_entry)
 
 
 @app.get("/api/archive")

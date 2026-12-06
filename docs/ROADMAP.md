@@ -58,16 +58,18 @@ log after the new app started: 0 stalls, 0 server errors, 1 request over 2 s.
 - [ ] **Slow first minutes with the Stats page open.** Measured 2026-12-06
       on 6ca3fb1: the page opened on Stats, `/api/stats` took 24.8 s and
       `/api/usage/review` 49.9 s, and page requests took 2 to 5 s meanwhile.
-      Both parse thousands of session files with `json.loads` on pool
-      threads, which holds the GIL. Fixed the same day: the credits scan read
-      about 6000 files again on every call (CHANGELOG 2026-12-06). Left: the
-      archive index lives in memory only, so every launch parses every
-      session file (7 s alone in `scripts/perf/gilbench.py archive`, still
-      running 90 s after it started in the app, behind the session scan and
-      the event loop), and a cold `/api/stats` waits for it. Next: save the
-      index to disk keyed by mtime and size, as `usage-days.json` does, or
-      build it in the scan worker. Check: launch with Stats open and count
-      requests over 1 s in the first 3 minutes of `runtime.log`.
+      Both parsed thousands of session files with `json.loads` on pool
+      threads, which holds the GIL. Fixed the same day, both in CHANGELOG
+      2026-12-06: the credits scan read about 6000 files again on every call,
+      and the archive index lived in memory only, so every launch parsed
+      every session file (16 to 42 s in `gilbench.py archive` on a loaded
+      Mac) and a cold `/api/stats` waited for it. The index is now saved to
+      `~/.osa-kiro/archive-index.json`; a launch with the file loads it and
+      stats the files in 0.1 s, and a cold `/api/stats` took 1.5 s in dev
+      (31.4 s without the file). Left: the check after the next rebuild (its
+      first launch builds the file once, so check the second): launch with
+      Stats open and count requests over 1 s in the first 3 minutes of
+      `runtime.log`.
 
 ### 1b. Cut steady load
 

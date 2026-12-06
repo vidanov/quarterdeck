@@ -50,6 +50,7 @@ _STATE_MODULES = [
     "backend.pastes",
     # Set by backend.api at import, so they must come after it.
     "backend.usage",
+    "backend.archive_index",
     "backend.experiments",
 ]
 

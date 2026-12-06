@@ -6,6 +6,29 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ## 2026-12-06
 
+### Archive index saved to disk, so a launch only stats the session files (roadmap 1a)
+
+**Why**: the archive index (title, folder and dates of every session, for archive search and Stats) lived in memory only. Every launch parsed all 5760 session files again, and a cold `/api/stats` waited for that. Measured on the real sessions on a loaded Mac (load average 25 to 76, endpoint security scanning every `open`): 15.6 to 42 s in `gilbench.py archive`, 20.5 s in `gilbench.py warmup`. A profile of one pass: 10.4 s in `open()`, 5.6 s copying each parse in `cached_json`, 4.0 s in `json.loads`.
+
+**Fix** (`backend/archive_index.py`, new): the index moved out of `api.py` into its own module, which saves it to `~/.osa-kiro/archive-index.json` (`CACHE_FILE`, set by `api.py`, as `usage-days.json` is for `backend/usage.py`). The file is loaded once per process, entries stay keyed by mtime and size, and a save writes a temp file and renames it. Each row is `[mtime, size, format, title, cwd, created_at, updated_at]` under a `version`; a file of another version, or a malformed row, is ignored and rebuilt. Titles stay the session's own; renames from `names.json` are still applied per request. A save writes the whole file (2.5 MB, 56 ms), so after the first save a pass that re-read fewer than 20 files saves at most once a minute; what is unsaved at quit is re-read at the next launch. The V1 builder now reads with `_read_metadata_view` (no copy, not stored in the metadata pool), which removes the 5.6 s of copying from a pass without a file. `api._archive_index` is the module's dict, so existing callers and tests keep working.
+
+**Measured** (forecast written before, in the session notes: launch pass 0.2 to 0.6 s, file 1 to 2 MB, cold stats unchanged at 1 to 3 s):
+
+| | Before (83027db) | After, no saved file (first launch) | After, saved file |
+|---|---|---|---|
+| `gilbench archive` / `archive-saved` | 15.6 to 42 s, max GIL wait 60 to 327 ms | 16.6 s, max 97 ms | 0.10 to 0.11 s, max 13 ms |
+| `gilbench warmup`: archive, usage, stats | 20.5 s, 0.4 s, 1.2 s | not run | 0.12 s, 0.13 s, 0.62 s, max 19 ms |
+| Dev launch, cold `/api/stats` | not run (24.8 s in the app on 6ca3fb1) | 31.4 s | 1.5 s |
+| Dev launch, `/api/sessions` every 0.5 s for 60 s | not run | p50 165 ms, max 2.7 s, 11 over 1 s | p50 35 ms, max 433 ms, 0 over 1 s |
+
+The dev launches ran through Vite with the page open in the browser pane, at load average 71 to 76; the first-launch column does the same work as the code before.
+
+The saved file is 2.47 MB for 5760 sessions, all of them valid on load.
+
+**Left as they are, by measurement**: the 100 newest transcripts that `_compute_stats` reads cold cost 0.34 s (7.3 MB) of a 0.9 to 1.6 s cold `/api/stats`, so their counts are not saved. The archive pass did not move to the scan worker: with the saved file it takes 0.1 s with no GIL wait over 13 ms, and the full parse now happens only on a launch without the file (the first one after this change, or after a `VERSION` bump).
+
+**Measuring**: `gilbench.py archive` builds the index from empty into `<tmp>/quarterdeck-gilbench/archive-index.json`; the new `archive-saved` mode and `warmup` load it in a fresh process. Tests: `tests/test_archive_index.py` (12), and `backend.archive_index` joined the state-isolation lists in `tests/conftest.py` and `tests/test_isolation.py`.
+
 ### Credits scan read about 6000 files on every refresh (roadmap 1a)
 
 **Why**: the first minutes after a launch with the Stats page open had page requests of 2 to 5 s, `/api/usage/review` at 43 to 50 s and `/api/stats` at 25 s. A `sample` of the app showed the archive warmup waiting for the GIL in 85% of its samples, the session scan in 50% and the event loop in 35%.
