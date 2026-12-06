@@ -7,6 +7,11 @@ usage (from the repo root): venv/bin/python scripts/perf/gilbench.py <mode>
   delivery              delivery index load and pass on a temp copy of index.json
   projects-cold-worker  as projects-cold, in the scan worker process
   search-worker         as search, in the scan worker process
+  archive               archive index from empty, as the first pass after launch
+  usage                 credits per day on a temp copy of usage-days.json
+  stats                 session statistics ("all") after a warm archive index
+  warmup                archive-warmup without its 45 s sleep: archive, usage,
+                        stats, one line per step
 
 A ticker thread sleeps 5 ms in a loop; its lateness is the time it could not
 run, which is what a request on the server's event loop would wait. Reads the
@@ -50,6 +55,30 @@ elif which == "projects-cold-worker":
     from backend.cache import cached_json
     print("payload projects:", len(cached_json(d / "projects.json", None, copy=False)["payload"]["projects"]))
     w.stop()
+elif which in ("usage", "stats", "warmup"):
+    from backend import usage as usage_mod
+    import shutil
+    tmp = pathlib.Path(tempfile.mkdtemp()) / "usage-days.json"
+    if usage_mod.CACHE_FILE and usage_mod.CACHE_FILE.exists():
+        shutil.copy(usage_mod.CACHE_FILE, tmp)
+    usage_mod.CACHE_FILE = tmp
+    steps = {"archive": api._archive_snapshot, "usage": api.get_usage,
+             "stats": lambda: api._compute_stats("all", "", "")}
+    if which != "warmup":
+        stop.set(); th.join(); api._archive_snapshot()  # warm index, not measured
+        stop.clear(); th = threading.Thread(target=ticker, daemon=True); th.start()
+        time.sleep(0.2); late.clear(); t0 = time.perf_counter()
+        steps[which]()
+    else:
+        for name, fn in steps.items():
+            n, ts = len(late), time.perf_counter()
+            fn()
+            part = sorted(late[n:]) or [0.0]
+            print(f"  {name}: {time.perf_counter() - ts:.2f} s; lateness p50 "
+                  f"{statistics.median(part)*1000:.1f} ms, max {part[-1]*1000:.0f} ms, "
+                  f"over 50 ms: {sum(1 for x in part if x > 0.05)}")
+elif which == "archive":
+    api._archive_snapshot()
 elif which == "delivery":
     idx = delivery_index.DeliveryIndex(api.DELIVERY_DIR)
     idx.cache = pathlib.Path(tempfile.mkdtemp()) / "index.json"

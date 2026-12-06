@@ -152,3 +152,46 @@ def test_credits_per_model(tmp_path):
     week_ago = (datetime.now().date() - timedelta(days=6)).isoformat()
     # A turn without its own model counts under the session's model.
     assert usage.per_model(week_ago) == {"auto": 1.0, "claude-opus-5.5": 8.0, "claude-sonnet-5.5": 2.0}
+
+
+def test_files_without_credits_are_read_once(tmp_path, monkeypatch):
+    """A session file inside the window that has no credits, or only credits
+    older than the window, stays cached. It used to be pruned on every call
+    and read again: about 6000 files on each credits refresh."""
+    usage.CACHE_FILE = tmp_path / "usage-days.json"
+    usage._loaded = False
+    try:
+        cli = tmp_path / "cli"
+        cli.mkdir()
+        (cli / "none.json").write_text(json.dumps({"session_state": {}}))
+        _v1(cli / "old.json", [(_utc_noon(usage.WINDOW_DAYS + 5), 3.0)])
+        _v1(cli / "new.json", [(_utc_noon(0), 1.0)])
+        sess = tmp_path / "ws" / "sess_4"
+        _v3(sess / "messages.jsonl", [])
+        read = []
+        real_v1, real_v3 = usage.models_v1, usage.models_v3
+        monkeypatch.setattr(usage, "models_v1", lambda p: (read.append(p.name), real_v1(p))[1])
+        monkeypatch.setattr(usage, "models_v3", lambda p: (read.append(p.name), real_v3(p))[1])
+        # Days before the window are not in the totals.
+        assert sum(usage.per_day(cli, [sess]).values()) == 1.0
+        assert sorted(read) == ["messages.jsonl", "new.json", "none.json", "old.json"]
+        read.clear()
+        today = datetime.now().date().isoformat()
+        assert usage.per_day(cli, [sess]).get(today) == 1.0
+        assert read == []
+        # After a restart, from the saved cache.
+        usage._cache.clear()
+        usage._models.clear()
+        usage._loaded = False
+        usage.per_day(cli, [sess])
+        assert read == []
+        # A file that leaves the window is forgotten once it holds no credits
+        # inside the window.
+        gone = time.time() - (usage.WINDOW_DAYS + 1) * 86400
+        os.utime(cli / "none.json", (gone, gone))
+        usage.per_day(cli, [sess])
+        assert str(cli / "none.json") not in usage._cache
+        assert str(cli / "new.json") in usage._cache
+    finally:
+        usage.CACHE_FILE = None
+        usage._loaded = False

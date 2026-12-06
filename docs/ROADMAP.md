@@ -51,14 +51,23 @@ log after the new app started: 0 stalls, 0 server errors, 1 request over 2 s.
       Baseline: 659 to 766 slow requests on full days before the fix. From
       the 06:47 restart to 13:34 on 2026-12-05: 4 slow requests (three
       `/api/usage` at 5 to 7.6 s, one `/api/sessions` at 8.8 s).
-- [ ] **First launch of the next rebuild.** The freeze of 2026-12-05 (the
+- [x] **First launch of the next rebuild.** The freeze of 2026-12-05 (the
       screenshots watcher blocked in `open()` inside `FSEventStreamCreate`
-      while holding the GIL) is fixed in code: the watcher opens the folder
-      and every parent itself before FSEvents does, and the launcher shows a
-      dialog when the backend does not come up (CHANGELOG 2026-12-05,
-      "Leftovers of 1a, 1b and 2a"). Only a new ad-hoc signed build can test
-      it: check that its first launch opens the window and that `runtime.log`
-      has no stall dump from the first minute.
+      while holding the GIL) is fixed: the first launches of 69271c7 and
+      6ca3fb1 on 2026-12-06 answered after 7 s, with no stall dump.
+- [ ] **Slow first minutes with the Stats page open.** Measured 2026-12-06
+      on 6ca3fb1: the page opened on Stats, `/api/stats` took 24.8 s and
+      `/api/usage/review` 49.9 s, and page requests took 2 to 5 s meanwhile.
+      Both parse thousands of session files with `json.loads` on pool
+      threads, which holds the GIL. Fixed the same day: the credits scan read
+      about 6000 files again on every call (CHANGELOG 2026-12-06). Left: the
+      archive index lives in memory only, so every launch parses every
+      session file (7 s alone in `scripts/perf/gilbench.py archive`, still
+      running 90 s after it started in the app, behind the session scan and
+      the event loop), and a cold `/api/stats` waits for it. Next: save the
+      index to disk keyed by mtime and size, as `usage-days.json` does, or
+      build it in the scan worker. Check: launch with Stats open and count
+      requests over 1 s in the first 3 minutes of `runtime.log`.
 
 ### 1b. Cut steady load
 
@@ -100,6 +109,16 @@ index rebuild 459 ms to 5 ms.
 - [ ] **Split `DetailPanel.jsx`** (3,702 lines, 76 `useState`, 44
       `useEffect`) into header, transcript, pane and composer components. For
       maintainability; its render cost measured fine.
+- [ ] **In-app rebuild.** The stale-build banner's Rebuild
+      (`POST /api/build/rebuild`) runs `build-app.sh --install` in the main
+      checkout, on whatever branch and uncommitted files it holds. On
+      2026-12-06 that installed 6cf01ab (`feat/reanimate-stalled-sessions`,
+      2 Oct) plus another session's uncommitted files over 6ca3fb1. The first
+      try installed nothing: the script quits the app, which closes the pipe
+      it prints to, and its next `echo` dies of SIGPIPE before `rm` and
+      `ditto`. Nothing relaunches the app either. Build only from a clean
+      main, write the script's output to a log file once the app quits, and
+      open the new app at the end.
 - [ ] **Delivery history retention.** `~/.osa-kiro/delivery` holds 6.6 GB,
       mostly daily files from August and September of up to 697 MB each.
       Decide retention with the owner before deleting anything, then add a

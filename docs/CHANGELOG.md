@@ -4,6 +4,18 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-06
+
+### Credits scan read about 6000 files on every refresh (roadmap 1a)
+
+**Why**: the first minutes after a launch with the Stats page open had page requests of 2 to 5 s, `/api/usage/review` at 43 to 50 s and `/api/stats` at 25 s. A `sample` of the app showed the archive warmup waiting for the GIL in 85% of its samples, the session scan in 50% and the event loop in 35%.
+
+**Root cause** (`backend/usage.py` `per_day`): the end of each call dropped every cached file without credits inside the window, so the next call read it again. Credits start on 17 Nov 2026 and the window grew to 63 days with the weekly review, so 5344 V1 files and 649 V3 files were parsed with `json.loads` on every refresh after the 60 s result cache ran out. That took 0.8 s on an idle machine and 43 to 50 s in the app, where it shared the GIL with the archive warmup, the session scan and the requests.
+
+**Fix**: a file stays cached while its mtime is inside the window, credits or not. Its stored mtime follows the file once it leaves the window, and it is dropped then unless it holds credits inside the window. The day totals count only days inside the window. Measured on the real sessions: the first call after the upgrade reads all 5991 files once (7.1 s) and saves them; later calls read 0 files in 0.17 s. Test: `test_files_without_credits_are_read_once`.
+
+**Measuring**: `scripts/perf/gilbench.py` gained `archive`, `usage`, `stats` and `warmup` modes (the archive warmup without its 45 s sleep, one line per step). On the real sessions, alone: archive 6.9 s, usage 3.1 s, stats 0.5 s, no GIL wait over 24 ms. The app is slower because these threads compete; the archive index is the part left (roadmap 1a).
+
 ## 2026-12-05
 
 ### Push instead of poll, and heavy scans in a worker process (roadmap 1b)

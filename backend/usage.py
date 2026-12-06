@@ -205,10 +205,14 @@ def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None =
                 mtime = path.stat().st_mtime
             except OSError:
                 continue
-            if mtime < cutoff:
-                continue
             key = str(path)
             hit = _cache.get(key)
+            if mtime < cutoff:
+                if hit and hit[0] != mtime:
+                    # Follow the file, so the prune below sees it left the window.
+                    _cache[key] = (mtime, hit[1])
+                    changed = True
+                continue
             if not hit or hit[0] != mtime or key not in _models:
                 models = models_v1(path) if fmt == "v1" else models_v3(path)
                 _models[key] = models
@@ -221,15 +225,19 @@ def per_day(sessions_dir: Path, v3_session_dirs: list[Path], now: float | None =
                     _cwds[key] = ""
                 changed = True
         # Files that are gone keep their totals; only history older than the
-        # window is forgotten.
-        for key in [k for k, (_, days) in _cache.items() if not any(d >= first_day for d in days)]:
+        # window is forgotten. A file still inside the window stays cached
+        # when it has no credits there: credits start on 17 Nov 2026, and
+        # pruning those files read about 6000 of them again on every call.
+        for key in [k for k, (mtime, days) in _cache.items()
+                    if mtime < cutoff and not any(d >= first_day for d in days)]:
             del _cache[key]
             _cwds.pop(key, None)
             _models.pop(key, None)
             changed = True
         for _, days in _cache.values():
             for day, c in days.items():
-                totals[day] = totals.get(day, 0.0) + c
+                if day >= first_day:
+                    totals[day] = totals.get(day, 0.0) + c
         if changed:
             _save()
     return totals
