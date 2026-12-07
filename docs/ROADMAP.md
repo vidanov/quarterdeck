@@ -44,13 +44,26 @@ All eight items are on main (b919e81, 5e20b0d, 2961bf7, 072fd6a); root causes
 are in [CHANGELOG.md](CHANGELOG.md) under 2026-12-04. In the first 5 minutes of
 log after the new app started: 0 stalls, 0 server errors, 1 request over 2 s.
 
-- [ ] **Check the forecast on 2026-12-07.** Written before the fix: slow
+- [x] **Check the forecast on 2026-12-07.** Written before the fix: slow
       requests drop from about 600 a day to under 20, stall dumps from about
-      10 a day to near 0. Count both in `runtime.log` for the two days since
-      the 2026-12-05 restart, and reopen this section if either misses.
-      Baseline: 659 to 766 slow requests on full days before the fix. From
-      the 06:47 restart to 13:34 on 2026-12-05: 4 slow requests (three
-      `/api/usage` at 5 to 7.6 s, one `/api/sessions` at 8.8 s).
+      10 a day to near 0. Baseline: 647 slow requests and 46 stall dumps on
+      2026-12-03, 766 and 25 on 2026-11-30. Counted in `runtime.log`
+      (requests whose headers took 2 s or more, and "backend stalled" lines):
+      2026-12-05 from the 06:47 restart, 14 slow and 0 stalls; 2026-12-06,
+      18 and 2; 2026-12-07 to 08:58, 7 and 1. Slow requests met the
+      forecast. Of the 18 on 2026-12-06, 8 were `/app/` probes from
+      profiling, and 3 plus both stalls were the cold credits and Stats reads
+      fixed in 83027db and ccbb415. The 2026-12-07 ones came between 08:51
+      and 08:55, after a reboot, at a load average of 83 (a Teams call,
+      endpoint security scans, Spotlight). Its stall was the weekly review
+      waiting 23 s on `git log` (next item).
+- [ ] **Git inside two requests.** `/api/usage/review` runs every `git
+      rev-parse`, `git config` and `git log --all --shortstat` of the weekly
+      review in the request once its 10-minute cache runs out: 22 calls, 6.3
+      s at load 83, 23 s with the stall on 2026-12-07. `/api/health/build`
+      took 12.5 s on its git checks at the same moment. Answer from the last
+      result and refresh in the background, as `/api/stats` does, and wait
+      only when there is no result yet.
 - [x] **First launch of the next rebuild.** The freeze of 2026-12-05 (the
       screenshots watcher blocked in `open()` inside `FSEventStreamCreate`
       while holding the GIL) is fixed: the first launches of 69271c7 and
