@@ -74,13 +74,13 @@ a work-in-progress change.**
 ### In dev mode
 ```bash
 # Backend auto-reloads — always fresh. Confirm:
-curl -s http://127.0.0.1:19419/api/health/build | python3 -c "
+curl -s "http://127.0.0.1:19419/api/health/build?fresh=1" | python3 -c "
 import sys,json; d=json.load(sys.stdin); print('stale:', d.get('stale'), '|', d.get('stale_reason',''))"
 ```
 
 ### In stable app mode (19418)
 ```bash
-curl -s http://127.0.0.1:19418/api/health/build | python3 -c "
+curl -s "http://127.0.0.1:19418/api/health/build?fresh=1" | python3 -c "
 import sys,json; d=json.load(sys.stdin); print('stale:', d.get('stale'), '|', d.get('stale_reason',''))"
 ```
 
@@ -157,8 +157,8 @@ curl -s http://127.0.0.1:19419/api/sessions | python3 -c "import sys,json; print
 # Then manually: open /Applications/Quarterdeck.app
 
 # Check stale (dev)
-curl -s http://127.0.0.1:19419/api/health/build | python3 -c "import sys,json; d=json.load(sys.stdin); print('stale:', d.get('stale'))"
+curl -s "http://127.0.0.1:19419/api/health/build?fresh=1" | python3 -c "import sys,json; d=json.load(sys.stdin); print('stale:', d.get('stale'))"
 
 # Check stale (stable)
-curl -s http://127.0.0.1:19418/api/health/build | python3 -c "import sys,json; d=json.load(sys.stdin); print('stale:', d.get('stale'))"
+curl -s "http://127.0.0.1:19418/api/health/build?fresh=1" | python3 -c "import sys,json; d=json.load(sys.stdin); print('stale:', d.get('stale'))"
 ```

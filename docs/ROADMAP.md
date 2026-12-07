@@ -57,13 +57,14 @@ log after the new app started: 0 stalls, 0 server errors, 1 request over 2 s.
       and 08:55, after a reboot, at a load average of 83 (a Teams call,
       endpoint security scans, Spotlight). Its stall was the weekly review
       waiting 23 s on `git log` (next item).
-- [ ] **Git inside two requests.** `/api/usage/review` runs every `git
+- [x] **Git inside two requests.** `/api/usage/review` ran every `git
       rev-parse`, `git config` and `git log --all --shortstat` of the weekly
-      review in the request once its 10-minute cache runs out: 22 calls, 6.3
+      review in the request once its 10-minute cache ran out: 22 calls, 6.3
       s at load 83, 23 s with the stall on 2026-12-07. `/api/health/build`
-      took 12.5 s on its git checks at the same moment. Answer from the last
-      result and refresh in the background, as `/api/stats` does, and wait
-      only when there is no result yet.
+      took 12.5 s on its git checks at the same moment. Both now answer from
+      the last result and refresh it in the background (CHANGELOG
+      2026-12-07). The first review after a launch still waits for git: 10.8
+      s at load 90.
 - [x] **First launch of the next rebuild.** The freeze of 2026-12-05 (the
       screenshots watcher blocked in `open()` inside `FSEventStreamCreate`
       while holding the GIL) is fixed: the first launches of 69271c7 and

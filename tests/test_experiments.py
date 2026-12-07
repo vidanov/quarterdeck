@@ -1,5 +1,6 @@
 """Experiment briefs: stored per session, no credits while running, result at the end."""
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -72,7 +73,7 @@ def test_routes_attach_finish_and_review(store, monkeypatch):
     monkeypatch.setattr(api, "_usage_days", lambda: {})
     monkeypatch.setattr(usage, "per_session", lambda: {"s1": 12.5})
     monkeypatch.setattr(usage, "files_since", lambda since: [])
-    api._review_result.clear()
+    api._review.clear()
     c = TestClient(api.app, client=('127.0.0.1', 1234))
     assert c.post("/api/experiments/s1", json={"budget": 3}).json().get("error")
     r = c.post("/api/experiments/s1", json={"hypothesis": "h", "budget": 10}).json()
@@ -83,7 +84,7 @@ def test_routes_attach_finish_and_review(store, monkeypatch):
     assert len(rev["weeks"]) == 9
     assert rev["experiments"][0]["session_id"] == "s1"
     assert rev["weeks"][-1]["experiments"] == 1 and rev["weeks"][-1]["results"] == 1
-    api._review_result.clear()
+    api._review.clear()
 
 
 def test_brief_attaches_once_the_dispatch_nonce_resolves(monkeypatch):
@@ -108,3 +109,32 @@ def test_removed_file_means_no_briefs(store):
     experiments._checked = 0.0
     assert experiments.all_briefs() == {}
     assert experiments.public("s1") is None
+
+
+def test_an_old_review_is_answered_while_git_runs_in_the_background(store, monkeypatch):
+    """On 2026-12-07 the review waited 23 s on git log inside the request."""
+    from fastapi.testclient import TestClient
+    from backend import api, usage, review
+    monkeypatch.setattr(api, "_usage_days", lambda: {})
+    monkeypatch.setattr(usage, "per_session", lambda: {})
+    monkeypatch.setattr(usage, "files_since", lambda since: [])
+    api._review.clear()
+    c = TestClient(api.app, client=('127.0.0.1', 1234))
+    started, release = threading.Event(), threading.Event()
+    try:
+        first = c.get("/api/usage/review").json()
+
+        def slow_git(folders, since):
+            started.set()
+            release.wait(5)
+            return {}
+        monkeypatch.setattr(review, "commits_for", slow_git)
+        monkeypatch.setattr(api._review, "max_age", 0)
+        t0 = time.perf_counter()
+        again = c.get("/api/usage/review").json()
+        assert time.perf_counter() - t0 < 1
+        assert again["weeks"] == first["weeks"]
+        assert started.wait(2), "an old review starts a refresh"
+    finally:
+        release.set()
+        api._review.clear()

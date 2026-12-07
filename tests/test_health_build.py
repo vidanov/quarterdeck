@@ -76,7 +76,7 @@ def test_reports_the_stamp_bundled_with_the_app_not_the_home_stamp(stamps, check
     main = _git(checkout, "rev-parse", "main")
     _built_from(stamps, main, "branch-of-this-app")
 
-    result = api.health_build()
+    result = api.health_build(fresh=True)
 
     assert result["git_sha"] == main
     assert result["git_branch"] == "branch-of-this-app"
@@ -88,7 +88,7 @@ def test_app_is_stale_when_main_moved_past_its_build(stamps, checkout):
     _built_from(stamps, built)
     main = _commit(checkout, "frontend/src/App.jsx", "x\n")
 
-    result = api.health_build()
+    result = api.health_build(fresh=True)
 
     assert result["stale"] is True
     assert result["stale_reason"] == (
@@ -105,7 +105,7 @@ def test_a_branch_switch_in_the_checkout_does_not_make_the_build_stale(stamps, c
     _git(checkout, "checkout", "-q", "-b", "feat/reanimate-stalled-sessions")
     head = _commit(checkout, "backend/y.py", "y = 1\n")
 
-    result = api.health_build()
+    result = api.health_build(fresh=True)
 
     assert result["stale"] is False
     assert result["running_sha"] == head
@@ -118,13 +118,13 @@ def test_a_build_ahead_of_main_is_not_stale(stamps, checkout):
     _git(checkout, "checkout", "-q", "main")
     _built_from(stamps, ahead, "feature")
 
-    assert api.health_build()["stale"] is False
+    assert api.health_build(fresh=True)["stale"] is False
 
 
 def test_a_build_from_a_commit_git_does_not_know_is_stale(stamps, checkout):
     _built_from(stamps, BUNDLED_SHA)
 
-    result = api.health_build()
+    result = api.health_build(fresh=True)
 
     assert result["stale"] is True
     assert "main now at" in result["stale_reason"]
@@ -133,11 +133,11 @@ def test_a_build_from_a_commit_git_does_not_know_is_stale(stamps, checkout):
 def test_rebuild_blocker_names_the_branch_and_the_changes(stamps, checkout, monkeypatch):
     _built_from(stamps, _git(checkout, "rev-parse", "main"))
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    assert api.health_build()["rebuild_blocker"] == ""
+    assert api.health_build(fresh=True)["rebuild_blocker"] == ""
 
     _git(checkout, "checkout", "-q", "-b", "feat/x")
     (checkout / "backend" / "x.py").write_text("x = 2\n")
-    result = api.health_build()
+    result = api.health_build(fresh=True)
 
     assert result["checkout_branch"] == "feat/x"
     assert result["rebuild_blocker"] == (
@@ -149,7 +149,7 @@ def test_no_rebuild_blocker_outside_the_packaged_app(stamps, checkout):
     _git(checkout, "checkout", "-q", "-b", "feat/x")
 
     # In a source checkout Rebuild runs npm run build in place.
-    assert api.health_build()["rebuild_blocker"] == ""
+    assert api.health_build(fresh=True)["rebuild_blocker"] == ""
 
 
 def test_a_home_stamp_alone_is_not_used(stamps, checkout, monkeypatch):
@@ -157,7 +157,7 @@ def test_a_home_stamp_alone_is_not_used(stamps, checkout, monkeypatch):
     # home stamp belongs to some other build, so the answer is "no stamp".
     monkeypatch.setenv("DECK_DEV", "1")
 
-    result = api.health_build()
+    result = api.health_build(fresh=True)
 
     assert result["stamp_missing"] is True
     assert result["stale"] is False
@@ -169,7 +169,7 @@ def test_a_home_stamp_alone_is_not_used(stamps, checkout, monkeypatch):
 def test_an_unreadable_bundled_stamp_counts_as_missing(stamps, checkout, content):
     stamps.write_text(content)
 
-    result = api.health_build()
+    result = api.health_build(fresh=True)
 
     assert result["stamp_missing"] is True
     assert result["stale"] is False
@@ -185,3 +185,21 @@ def test_build_script_writes_the_stamp_only_into_the_source_tree():
              if re.search(r"build-stamp\.json", ln)]
     assert lines, "build-app.sh no longer writes a build stamp"
     assert all("backend" in ln for ln in lines), lines
+
+
+def test_the_banner_gets_the_last_check_and_fresh_checks_now(monkeypatch):
+    """The check runs git in the source checkout; on 2026-12-07 it took 12.5 s
+    inside the request. The banner now gets the last answer, with the uptime
+    of now; ?fresh=1 checks again."""
+    calls = []
+    monkeypatch.setattr(api, "_compute_build_health",
+                        lambda: calls.append(1) or {"stale": False, "n": len(calls), "uptime_s": -1})
+    api._build_health.clear()
+    try:
+        assert api.health_build()["n"] == 1
+        second = api.health_build()
+        assert second["n"] == 1 and len(calls) == 1
+        assert second["uptime_s"] >= 0
+        assert api.health_build(fresh=True)["n"] == 2
+    finally:
+        api._build_health.clear()

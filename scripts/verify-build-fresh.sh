@@ -13,7 +13,7 @@
 set -euo pipefail
 
 PORT=19418
-ENDPOINT="http://127.0.0.1:${PORT}/api/health/build"
+ENDPOINT="http://127.0.0.1:${PORT}/api/health/build?fresh=1"
 
 # ── Fetch ────────────────────────────────────────────────────────────────────
 RESPONSE=$(curl -sf --max-time 5 "$ENDPOINT" 2>/dev/null || true)

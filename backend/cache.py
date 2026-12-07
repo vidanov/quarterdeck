@@ -18,6 +18,7 @@ background refresh thread at the same time.
 import json
 import os
 import threading
+import time
 from collections import OrderedDict
 from typing import Any
 
@@ -139,3 +140,77 @@ def cached_json(path, default=None, cache: LruCache | None = None,
     if value is _MISSING:
         return _json_copy(default)
     return _json_copy(value) if copy else value
+
+
+class LastResult:
+    """The last value of a slow `compute`, refreshed off the request.
+
+    A caller gets the last value at once. When it is older than `max_age`, one
+    background thread computes a new one for the next caller. Only a caller
+    that finds no value yet, or asks with `fresh=True`, waits for `compute`,
+    and two such callers share one run.
+
+    For routes whose work waits on something outside the process: git, other
+    files. On 2026-12-07 the weekly review ran 22 git calls inside the request
+    whenever its cache ran out, and waited 23 s at a load average of 83.
+
+    `clear()` makes the next caller compute again and drops the result of a
+    run that started before it, so a change the caller just made (a new
+    experiment brief) is never covered by an older value.
+    """
+
+    def __init__(self, compute, max_age: float, name: str = "last-result",
+                 clock=time.monotonic):
+        self._compute, self.max_age, self.name, self._clock = compute, max_age, name, clock
+        self._lock = threading.Lock()      # guards the fields below
+        self._run_lock = threading.Lock()  # one compute at a time
+        self._value: Any = None
+        self._ts = 0.0
+        self._has = False
+        self._generation = 0
+        self._refreshing = False
+
+    def get(self, fresh: bool = False):
+        with self._lock:
+            has, value, age = self._has, self._value, self._clock() - self._ts
+            start = has and not fresh and age > self.max_age and not self._refreshing
+            if start:
+                self._refreshing = True
+        if fresh or not has:
+            return self._run(wait_for_newer=not fresh)
+        if start:
+            try:
+                threading.Thread(target=self._background, daemon=True, name=self.name).start()
+            except BaseException:
+                with self._lock:
+                    self._refreshing = False
+                raise
+        return value
+
+    def clear(self) -> None:
+        with self._lock:
+            self._generation += 1
+            self._has, self._value = False, None
+
+    def _run(self, wait_for_newer: bool):
+        asked = self._clock()
+        with self._run_lock:
+            with self._lock:
+                # Another caller computed while this one waited for the lock.
+                if wait_for_newer and self._has and self._ts >= asked:
+                    return self._value
+                generation = self._generation
+            value = self._compute()
+            with self._lock:
+                if generation == self._generation:
+                    self._value, self._ts, self._has = value, self._clock(), True
+            return value
+
+    def _background(self) -> None:
+        try:
+            self._run(wait_for_newer=False)
+        except Exception as exc:  # the old value stays; the next stale read tries again
+            print(f"[deck] {self.name} refresh failed: {type(exc).__name__}: {exc}", flush=True)
+        finally:
+            with self._lock:
+                self._refreshing = False

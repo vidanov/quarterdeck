@@ -46,7 +46,7 @@ from . import scan_worker
 from . import experiments
 from . import review as review_mod
 from . import workspace
-from .cache import LruCache, cached_json, metadata_json
+from .cache import LastResult, LruCache, cached_json, metadata_json
 from .logs import rotate_if_big
 from .tool_summary import TOOL_SUMMARY_MAX, tool_summary as _tool_summary
 from .config import (
@@ -631,7 +631,21 @@ def _rebuild_blocker(checkout: dict) -> str:
 
 
 @app.get("/api/health/build")
-def health_build():
+def health_build(fresh: bool = False):
+    """Is the running build behind main?
+
+    Answers from the last check, which is at most BUILD_HEALTH_MAX_AGE old
+    when it is asked for again, and runs a new one in the background. The
+    check runs git in the source checkout, `git status` included, and took
+    12.5 s at a high load on 2026-12-07. `?fresh=1` checks now: use it when the
+    answer must cover a commit made a moment ago (scripts/verify-build-fresh.sh).
+    """
+    result = dict(_build_health.get(fresh=fresh))
+    result["uptime_s"] = int(time.time() - _start_time)
+    return result
+
+
+def _compute_build_health() -> dict:
     """Is the running build behind main?
 
     stale=true when refs/heads/main has commits the running build does not
@@ -713,6 +727,12 @@ def health_build():
         "dev_mode":        dev_mode,
         "bundle_mode":     bundled,
     }
+
+
+# The banner asks every 30 s while the window shows.
+BUILD_HEALTH_MAX_AGE = 20
+_build_health = LastResult(lambda: _compute_build_health(), BUILD_HEALTH_MAX_AGE,
+                           name="build-health-refresh")
 
 
 @app.get("/api/dev/token")
@@ -11166,11 +11186,11 @@ def _usage_project(cwd: str, hosts: list[dict]) -> tuple[str | None, str | None]
 # --- Weekly review and experiments (roadmap 2b) ---
 # Credits are reviewed once a week next to what came out of them, instead of a
 # meter that is on screen during the work (backend/review.py). One computed
-# review serves all callers for REVIEW_MAX_AGE; git logs are cached longer.
+# review serves all callers; one older than REVIEW_MAX_AGE is rebuilt in the
+# background, so its git calls never run inside a request after the first.
+# git logs are cached longer (review.GIT_TTL).
 experiments.FILE = STATE_DIR / "experiments.json"
 REVIEW_MAX_AGE = 120
-_review_result: dict = {}
-_review_lock = threading.Lock()
 
 
 def _experiment_rows(per_session: dict[str, float]) -> list[dict]:
@@ -11200,11 +11220,16 @@ def _experiment_rows(per_session: dict[str, float]) -> list[dict]:
 def get_usage_review():
     """Weekly review for Stats: credits per week next to sessions, commits and
     experiments; flagged weeks; projects ordered by what came out; machines and
-    models as plain tables; every experiment brief."""
+    models as plain tables; every experiment brief.
+
+    Answers from the last review and rebuilds an old one in the background.
+    Building runs a git rev-parse per project folder and a git log per
+    repository, which took 23 s at a high load on 2026-12-07."""
+    return _review.get()
+
+
+def _compute_usage_review() -> dict:
     from datetime import date
-    with _review_lock:
-        if _review_result.get("data") and time.time() - _review_result.get("ts", 0) < REVIEW_MAX_AGE:
-            return _review_result["data"]
     _usage_days()  # refreshes the per-file cache the review reads
     hosts = _remote_hosts()
     today = date.today()
@@ -11227,9 +11252,10 @@ def get_usage_review():
         "by_machine": _usage_by_machine(since, hosts),
         "experiments": _experiment_rows(usage_mod.per_session()),
     })
-    with _review_lock:
-        _review_result.update(data=data, ts=time.time())
     return data
+
+
+_review = LastResult(lambda: _compute_usage_review(), REVIEW_MAX_AGE, name="review-refresh")
 
 
 def _experiment_view(sid: str) -> dict:
@@ -11249,7 +11275,7 @@ def save_experiment(session_id: str, payload: dict):
     """Create or change a brief: ``{hypothesis, budget, stop_rule, show}``."""
     if not experiments.save_brief(session_id, payload, cwd=str(payload.get("cwd") or "")):
         return {"error": "A brief needs a hypothesis"}
-    _review_result.clear()
+    _review.clear()
     return experiments.public(session_id)
 
 
@@ -11259,7 +11285,7 @@ def finish_experiment(session_id: str, payload: dict):
     Answers with the credits used against the budget."""
     if not experiments.save_result(session_id, payload.get("result", "")):
         return {"error": "no experiment for this session"}
-    _review_result.clear()
+    _review.clear()
     return _experiment_view(session_id)
 
 

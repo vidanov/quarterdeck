@@ -4,6 +4,18 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-07
+
+### Weekly review and build check answer without waiting for git (roadmap 1a)
+
+**Why**: the forecast check of 2026-12-07 found one stall dump: `/api/usage/review` waited 23 s on `git log` at a load average of 83, and `/api/health/build` took 12.5 s on its git checks at the same moment. The review ran a `git rev-parse` per project folder and a `git config` and `git log --all --shortstat` per repository inside the request each time its 10-minute git cache ran out (22 calls, 6.3 s at that load). The build check ran five git calls plus `git status` in the source checkout on each banner poll, every 30 s.
+
+**Fix** (`backend/cache.py` `LastResult`, `backend/api.py`): a route gets the last result at once. When that result is older than its maximum age, one background thread computes a new one for the next caller. Only a caller that finds no result yet waits, and two such callers share one run. `clear()` drops the result of a run that started before it, so a brief saved a moment ago always shows in the next review. The review keeps `REVIEW_MAX_AGE` (120 s) and its git cache. The build check gets `BUILD_HEALTH_MAX_AGE` (20 s, against the banner's 30 s poll) and reports the current uptime with an older result. `?fresh=1` checks now; `scripts/verify-build-fresh.sh` and the curl lines in `.kiro/steering/deployment.md` use it, because they ask right after a commit or an install. The URLs there are quoted: zsh reads an unquoted `?` as a glob.
+
+**Measured** on the real sessions at load 90: review cold 10.8 s, then 0.00 s, and 0.00 s with an old result while the refresh ran 0.06 s behind it. Build check cold 0.07 s here, then 0.00 s. The first review after a launch still waits for git.
+
+**Tests**: `tests/test_last_result.py` (6: the first caller computes, an old value is answered at once with one refresh, `fresh`, `clear` during a refresh, two cold callers, a failed refresh keeps the old value); `test_an_old_review_is_answered_while_git_runs_in_the_background`; `test_the_banner_gets_the_last_check_and_fresh_checks_now`. The existing build-check tests call `health_build(fresh=True)`.
+
 ## 2026-12-06
 
 ### Archive index saved to disk, so a launch only stats the session files (roadmap 1a)

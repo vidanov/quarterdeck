@@ -131,7 +131,7 @@ def test_build_check_cannot_block_other_requests(tmp_path, monkeypatch):
     async def scenario():
         transport = httpx.ASGITransport(app=api.app, client=("127.0.0.1", 1234))
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            build = asyncio.create_task(client.get("/api/health/build"))
+            build = asyncio.create_task(client.get("/api/health/build?fresh=1"))
             try:
                 assert await asyncio.to_thread(entered.wait, 2)
                 response = await asyncio.wait_for(client.get("/api/dev/token"), 1)
