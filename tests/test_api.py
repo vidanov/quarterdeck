@@ -385,11 +385,25 @@ class TestTakeoverGuards:
 
     def test_resume_refuses_a_running_session(self):
         sessions = client.get("/api/sessions").json()["sessions"]
-        running = [s for s in sessions if s["control"] in ("managed", "foreign")]
+        running = [s for s in sessions if s["control"] == "foreign"]
         if not running:
             pytest.skip("No running sessions")
         r = client.post(f"/api/sessions/{running[0]['id']}/resume")
         assert "already running" in r.json().get("error", "")
+
+    def test_resume_opens_a_live_managed_session_without_restarting_it(self, tmp_path):
+        d = tmp_path / "sess_live"
+        d.mkdir()
+        (d / ".lock").write_text(json.dumps({"pid": os.getpid()}))
+        with patch.object(api.v3mod, "session_dir", return_value=d), \
+             patch.object(api, "read_metadata", return_value={"cwd": str(tmp_path), "title": "t"}), \
+             patch.object(api.tmux, "is_managed", return_value=True), \
+             patch.object(api, "_kill_and_resume") as kill, \
+             patch.object(api.tmux, "spawn") as spawn:
+            r = client.post("/api/sessions/sess_live/resume").json()
+        assert r["ok"] is True and r["already_running"] is True
+        kill.assert_not_called()
+        spawn.assert_not_called()
 
     def test_v3_lock_is_read_from_the_session_folder(self, tmp_path):
         d = tmp_path / "sess_live"
@@ -2052,6 +2066,21 @@ class TestArchiveFolderFilter:
              patch.object(api.v3mod, "all_v3_sessions", return_value=[]), \
              patch.object(api.search_mod, "search", return_value=[]):
             return api.search_archive(**kw)
+
+    def test_a_live_v3_session_is_not_offered_for_restore(self, tmp_path):
+        d = tmp_path / "sessions"
+        d.mkdir()
+        lock = tmp_path / "ws" / "sess_live" / ".lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text(json.dumps({"pid": os.getpid()}))
+        (lock.parent / "session.json").write_text(json.dumps({"title": "live v3", "cwd": "/work"}))
+        with patch.object(api, "SESSIONS_DIR", d), \
+             patch.object(api.v3mod, "all_v3_sessions", return_value=[("sess_live", lock.parent)]), \
+             patch.object(api.v3mod, "lock_files", return_value=[("sess_live", lock)]), \
+             patch.object(api.v3mod, "session_dir", return_value=lock.parent), \
+             patch.object(api.search_mod, "search", return_value=[]):
+            r = api.search_archive(limit=20)
+        assert "sess_live" not in [s["id"] for s in r["sessions"]]
 
     def test_only_sessions_in_the_folder_or_below_it(self, tmp_path):
         d = tmp_path / "sessions"

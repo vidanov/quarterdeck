@@ -1104,10 +1104,16 @@ def lock_path(session_id: str) -> Path:
     protocol, 9 Dec 2026: two fs_write approvals cancelled this way).
     """
     if v3mod.is_v3_session(session_id):
-        d = v3mod.session_dir(session_id)
-        if d:
-            return d / ".lock"
+        p = v3mod.lock_path(session_id)
+        if p:
+            return p
     return SESSIONS_DIR / f"{session_id}.lock"
+
+
+def all_lock_files() -> list[tuple[str, Path]]:
+    """(session_id, lock path) for every session holding a .lock, V1 and V3."""
+    v1 = [(p.stem, p) for p in SESSIONS_DIR.glob("*.lock")] if SESSIONS_DIR.exists() else []
+    return v1 + v3mod.lock_files()
 
 
 def read_lock(session_id: str) -> dict | None:
@@ -4236,6 +4242,12 @@ def resume_session(session_id: str, payload: dict | None = None):
         return {"error": "Session not found"}
     lock_data = read_lock(session_id)
     if lock_data and is_process_alive(lock_data.get("pid") or 0):
+        if tmux.is_managed(session_id):
+            # Ours and alive, perhaps waiting on an approval: open it as it is.
+            # The UI opens a session answered `already_running`; restarting it
+            # would cancel whatever it was waiting for.
+            return {"ok": True, "id": session_id, "already_running": True,
+                    "attach": tmux.attach_command(session_id)}
         return {"error": "Session is already running — use takeover instead"}
     cwd = meta.get("cwd", "")
     if not cwd:
@@ -11450,11 +11462,13 @@ def search_archive(q: str = "", limit: int = 50, cwd: str = ""):
     favs = {f["id"] for f in _load_favourites()}
 
     # Build set of active session IDs to exclude
+    # V3 locks too: a live V3 session listed here offered Restore, and Restore
+    # killed it mid-turn.
     active_ids = set()
-    for lock_file in SESSIONS_DIR.glob("*.lock"):
-        ld = read_lock(lock_file.stem)
+    for sid, _lock in all_lock_files():
+        ld = read_lock(sid)
         if ld and is_process_alive(ld.get("pid", 0)):
-            active_ids.add(lock_file.stem)
+            active_ids.add(sid)
 
     # --- FTS5 content search ---
     fts_ids: list[str] = []
@@ -11507,7 +11521,7 @@ def search_archive(q: str = "", limit: int = 50, cwd: str = ""):
     # 2. Title/cwd substring matches, V1 and V3, newest file first
     for e in entries:
         sid = e["id"]
-        if sid in seen or (e["format"] == "v1" and sid in active_ids) or _hidden(e):
+        if sid in seen or sid in active_ids or _hidden(e):
             continue
         if q_lower and q_lower not in _title(e).lower() and q_lower not in e["cwd"].lower():
             continue

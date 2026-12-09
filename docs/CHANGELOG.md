@@ -10,9 +10,18 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 **Why**: the V3 session "Atena meeting protocol" (`sess_91781672`) looked stuck, and Resume did not bring it back. It was running, waiting on an `fs_write` approval for `minutes.md`. `read_lock` looked for `<id>.lock` in `~/.kiro/sessions/cli/`, but V3 keeps its lock at `~/.kiro/sessions/<workspace-hash>/<id>/.lock`. Every live V3 session therefore had no lock, so `resume_session`'s "already running" guard passed. Because the tmux window existed, `_kill_and_resume` then killed the session and started it again with its title as a new prompt. `messages.jsonl` shows it twice: approval pending 12:55:02Z, `interaction_resolved: cancelled` 12:55:52Z, a new "Atena meeting protocol" prompt 12:55:58Z. The same blind spot hit the other 24 `read_lock` callers, including the bulk-delete "still active" guard.
 
-**Fix** (`backend/api.py`): `lock_path(session_id)` returns the V3 folder's `.lock` for `sess_*` ids and the V1 path otherwise. `read_lock` and `_kill_and_resume`'s wait for the lock to go both use it. Bulk scans of `SESSIONS_DIR.glob("*.lock")` still see only V1/V2 locks.
+**Fix** (`backend/api.py`): `lock_path(session_id)` returns the V3 folder's `.lock` for `sess_*` ids and the V1 path otherwise. `read_lock` and `_kill_and_resume`'s wait for the lock to go both use it.
 
-**Tests**: `test_v3_lock_is_read_from_the_session_folder`, `test_resume_refuses_a_live_v3_session` (both fail on the old code). Checked on the real session: `read_lock` returns pid 30261, alive.
+### V3 sessions in the lock scans: dispatch, archive, Resume
+
+**Why**: three more places only looked at `SESSIONS_DIR/*.lock`.
+- `tmux_manager._correlate` matches a new pane to its session by lock pid. A chat dispatched on the V3 engine was never matched, so its card stayed "Starting…" and its pending entry lingered (the Atena chat's dispatch `ea355404e50e` of 13:40 was still pending at 13:52).
+- `/api/archive` hides live sessions by their lock, and only for `format == "v1"`. A live V3 session was listed with Restore, and Restore resumed it.
+- `tmux_manager.kill` waits for the lock to go after a graceful `/quit`. For V3 it never waited.
+
+**Fix**: `v3.lock_files()` lists `<hash>/sess_*/.lock` (15 ms for 44 workspace folders, 760 sessions). `tmux_manager._lock_path` / `_lock_files` and `api.all_lock_files` combine V1 and V3; `_correlate`, `_read_lock`, `kill` and the archive use them. The archive hides every live session, V1 or V3. Resume of a live session that Quarterdeck runs in tmux now answers `already_running`, which the UI already handles by opening the session; before, it killed the session and started it again. A live session started elsewhere still gets "already running, use takeover". The session grid's first pass still scans V1 locks only, because V3 sessions are listed by pass 1.5 (managed) and pass 3 (files).
+
+**Tests**: `test_v3_lock_is_read_from_the_session_folder`, `test_resume_refuses_a_live_v3_session`, `test_resume_opens_a_live_managed_session_without_restarting_it`, `test_finds_a_v3_session_lock_in_its_own_folder`, `TestV3Locks`, `test_a_live_v3_session_is_not_offered_for_restore`. Full suite: 877 passed; `test_a_reused_pid_is_never_signalled` fails only in a full run, on the old code too, and the Vite build test needs `frontend/node_modules`. Checked on the real session: `read_lock` returns pid 30261, alive. Two tmux canaries (`kiro-*` and plain) survive every test file and the full suite.
 
 ## 2026-12-07
 

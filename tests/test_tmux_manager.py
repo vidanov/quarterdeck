@@ -48,6 +48,12 @@ class TestProcessTree:
 
 
 class TestCorrelate:
+    @pytest.fixture(autouse=True)
+    def _no_real_v3_locks(self):
+        # The V1 cases below must not see the V3 sessions on this Mac.
+        with patch.object(tm._v3, "lock_files", return_value=[]):
+            yield
+
     def _write_lock(self, tmp: Path, session_id: str, pid: int, started_at: str):
         (tmp / f"{session_id}.lock").write_text(
             json.dumps({"pid": pid, "started_at": started_at})
@@ -94,6 +100,31 @@ class TestCorrelate:
         with patch.object(tm, "SESSIONS_DIR", tmp_path), \
              patch.object(tm, "_process_tree", return_value={}):
             assert tm._correlate(400, set()) is None
+
+    def test_finds_a_v3_session_lock_in_its_own_folder(self, tmp_path):
+        # A chat dispatched on the V3 engine writes <hash>/sess_*/.lock, never
+        # SESSIONS_DIR/<id>.lock. Missing it left the card "Starting…" for good.
+        v1 = tmp_path / "cli"
+        v1.mkdir()
+        lock = tmp_path / "0123456789abcdef" / "sess_new" / ".lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text(json.dumps({"pid": 700, "started_at": "2026-01-01T00:00:00Z"}))
+        with patch.object(tm, "SESSIONS_DIR", v1), \
+             patch.object(tm._v3, "lock_files", return_value=[("sess_new", lock)]), \
+             patch.object(tm._v3, "lock_path", return_value=lock), \
+             patch.object(tm, "_process_tree", return_value={700: 650, 650: 400, 400: 1}):
+            assert tm._correlate(400, set()) == "sess_new"
+
+
+class TestV3Locks:
+    def test_lock_files_lists_only_sessions_holding_a_lock(self, tmp_path):
+        from backend import v3
+        ws = tmp_path / "0123456789abcdef"
+        (ws / "sess_live").mkdir(parents=True)
+        (ws / "sess_live" / ".lock").write_text("{}")
+        (ws / "sess_done").mkdir()
+        with patch.object(v3, "KIRO_SESSIONS_ROOT", tmp_path):
+            assert v3.lock_files() == [("sess_live", ws / "sess_live" / ".lock")]
 
 
 class TestState:
