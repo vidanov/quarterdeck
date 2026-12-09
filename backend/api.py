@@ -1094,9 +1094,31 @@ def is_process_alive(pid: int) -> bool:
         return False
 
 
+def lock_path(session_id: str) -> Path:
+    """Where kiro-cli keeps this session's .lock while its process runs.
+
+    V1/V2 sessions keep it beside their .json in SESSIONS_DIR. V3 (`sess_*`)
+    sessions keep it inside their own folder, <workspace-hash>/<id>/.lock.
+    Looking only in SESSIONS_DIR made every live V3 session look stopped:
+    Resume then killed it mid-approval and started it again (Atena meeting
+    protocol, 9 Dec 2026: two fs_write approvals cancelled this way).
+    """
+    if v3mod.is_v3_session(session_id):
+        p = v3mod.lock_path(session_id)
+        if p:
+            return p
+    return SESSIONS_DIR / f"{session_id}.lock"
+
+
+def all_lock_files() -> list[tuple[str, Path]]:
+    """(session_id, lock path) for every session holding a .lock, V1 and V3."""
+    v1 = [(p.stem, p) for p in SESSIONS_DIR.glob("*.lock")] if SESSIONS_DIR.exists() else []
+    return v1 + v3mod.lock_files()
+
+
 def read_lock(session_id: str) -> dict | None:
     """Read .lock file if it exists. Parsed once per change: see cached_json."""
-    return cached_json(SESSIONS_DIR / f"{session_id}.lock", None)
+    return cached_json(lock_path(session_id), None)
 
 
 def read_metadata(session_id: str) -> dict | None:
@@ -4220,6 +4242,12 @@ def resume_session(session_id: str, payload: dict | None = None):
         return {"error": "Session not found"}
     lock_data = read_lock(session_id)
     if lock_data and is_process_alive(lock_data.get("pid") or 0):
+        if tmux.is_managed(session_id):
+            # Ours and alive, perhaps waiting on an approval: open it as it is.
+            # The UI opens a session answered `already_running`; restarting it
+            # would cancel whatever it was waiting for.
+            return {"ok": True, "id": session_id, "already_running": True,
+                    "attach": tmux.attach_command(session_id)}
         return {"error": "Session is already running — use takeover instead"}
     cwd = meta.get("cwd", "")
     if not cwd:
@@ -4324,13 +4352,13 @@ def _kill_and_resume(session_id: str, cwd: str, spawn_kwargs: dict | None = None
         except Exception:
             pass
 
-    lock_path = SESSIONS_DIR / f"{session_id}.lock"
+    lock_file = lock_path(session_id)
     lock_deadline = time.time() + 5
-    while lock_path.exists() and time.time() < lock_deadline:
+    while lock_file.exists() and time.time() < lock_deadline:
         time.sleep(0.1)
-    if lock_path.exists():
+    if lock_file.exists():
         try:
-            lock_path.unlink()
+            lock_file.unlink()
         except OSError:
             pass
 
@@ -11434,11 +11462,13 @@ def search_archive(q: str = "", limit: int = 50, cwd: str = ""):
     favs = {f["id"] for f in _load_favourites()}
 
     # Build set of active session IDs to exclude
+    # V3 locks too: a live V3 session listed here offered Restore, and Restore
+    # killed it mid-turn.
     active_ids = set()
-    for lock_file in SESSIONS_DIR.glob("*.lock"):
-        ld = read_lock(lock_file.stem)
+    for sid, _lock in all_lock_files():
+        ld = read_lock(sid)
         if ld and is_process_alive(ld.get("pid", 0)):
-            active_ids.add(lock_file.stem)
+            active_ids.add(sid)
 
     # --- FTS5 content search ---
     fts_ids: list[str] = []
@@ -11491,7 +11521,7 @@ def search_archive(q: str = "", limit: int = 50, cwd: str = ""):
     # 2. Title/cwd substring matches, V1 and V3, newest file first
     for e in entries:
         sid = e["id"]
-        if sid in seen or (e["format"] == "v1" and sid in active_ids) or _hidden(e):
+        if sid in seen or sid in active_ids or _hidden(e):
             continue
         if q_lower and q_lower not in _title(e).lower() and q_lower not in e["cwd"].lower():
             continue
