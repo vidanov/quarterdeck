@@ -391,6 +391,29 @@ class TestTakeoverGuards:
         r = client.post(f"/api/sessions/{running[0]['id']}/resume")
         assert "already running" in r.json().get("error", "")
 
+    def test_v3_lock_is_read_from_the_session_folder(self, tmp_path):
+        d = tmp_path / "sess_live"
+        d.mkdir()
+        (d / ".lock").write_text(json.dumps({"pid": os.getpid()}))
+        with patch.object(api.v3mod, "session_dir", return_value=d):
+            assert api.lock_path("sess_live") == d / ".lock"
+            assert api.read_lock("sess_live") == {"pid": os.getpid()}
+
+    def test_resume_refuses_a_live_v3_session(self, tmp_path):
+        # A V3 session waiting on an approval was killed by Resume because its
+        # lock lives in its own folder, where read_lock did not look.
+        d = tmp_path / "sess_live"
+        d.mkdir()
+        (d / ".lock").write_text(json.dumps({"pid": os.getpid()}))
+        with patch.object(api.v3mod, "session_dir", return_value=d), \
+             patch.object(api, "read_metadata", return_value={"cwd": str(tmp_path), "title": "t"}), \
+             patch.object(api, "_kill_and_resume") as kill, \
+             patch.object(api.tmux, "spawn") as spawn:
+            r = client.post("/api/sessions/sess_live/resume")
+        assert "already running" in r.json().get("error", "")
+        kill.assert_not_called()
+        spawn.assert_not_called()
+
 
 class TestDispatchGuards:
     def test_dispatch_rejects_empty_task(self):

@@ -1094,9 +1094,25 @@ def is_process_alive(pid: int) -> bool:
         return False
 
 
+def lock_path(session_id: str) -> Path:
+    """Where kiro-cli keeps this session's .lock while its process runs.
+
+    V1/V2 sessions keep it beside their .json in SESSIONS_DIR. V3 (`sess_*`)
+    sessions keep it inside their own folder, <workspace-hash>/<id>/.lock.
+    Looking only in SESSIONS_DIR made every live V3 session look stopped:
+    Resume then killed it mid-approval and started it again (Atena meeting
+    protocol, 9 Dec 2026: two fs_write approvals cancelled this way).
+    """
+    if v3mod.is_v3_session(session_id):
+        d = v3mod.session_dir(session_id)
+        if d:
+            return d / ".lock"
+    return SESSIONS_DIR / f"{session_id}.lock"
+
+
 def read_lock(session_id: str) -> dict | None:
     """Read .lock file if it exists. Parsed once per change: see cached_json."""
-    return cached_json(SESSIONS_DIR / f"{session_id}.lock", None)
+    return cached_json(lock_path(session_id), None)
 
 
 def read_metadata(session_id: str) -> dict | None:
@@ -4324,13 +4340,13 @@ def _kill_and_resume(session_id: str, cwd: str, spawn_kwargs: dict | None = None
         except Exception:
             pass
 
-    lock_path = SESSIONS_DIR / f"{session_id}.lock"
+    lock_file = lock_path(session_id)
     lock_deadline = time.time() + 5
-    while lock_path.exists() and time.time() < lock_deadline:
+    while lock_file.exists() and time.time() < lock_deadline:
         time.sleep(0.1)
-    if lock_path.exists():
+    if lock_file.exists():
         try:
-            lock_path.unlink()
+            lock_file.unlink()
         except OSError:
             pass
 

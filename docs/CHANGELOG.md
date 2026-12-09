@@ -4,6 +4,16 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-09
+
+### Resume no longer kills a live V3 session
+
+**Why**: the V3 session "Atena meeting protocol" (`sess_91781672`) looked stuck, and Resume did not bring it back. It was running, waiting on an `fs_write` approval for `minutes.md`. `read_lock` looked for `<id>.lock` in `~/.kiro/sessions/cli/`, but V3 keeps its lock at `~/.kiro/sessions/<workspace-hash>/<id>/.lock`. Every live V3 session therefore had no lock, so `resume_session`'s "already running" guard passed. Because the tmux window existed, `_kill_and_resume` then killed the session and started it again with its title as a new prompt. `messages.jsonl` shows it twice: approval pending 12:55:02Z, `interaction_resolved: cancelled` 12:55:52Z, a new "Atena meeting protocol" prompt 12:55:58Z. The same blind spot hit the other 24 `read_lock` callers, including the bulk-delete "still active" guard.
+
+**Fix** (`backend/api.py`): `lock_path(session_id)` returns the V3 folder's `.lock` for `sess_*` ids and the V1 path otherwise. `read_lock` and `_kill_and_resume`'s wait for the lock to go both use it. Bulk scans of `SESSIONS_DIR.glob("*.lock")` still see only V1/V2 locks.
+
+**Tests**: `test_v3_lock_is_read_from_the_session_folder`, `test_resume_refuses_a_live_v3_session` (both fail on the old code). Checked on the real session: `read_lock` returns pid 30261, alive.
+
 ## 2026-12-07
 
 ### Weekly review and build check answer without waiting for git (roadmap 1a)
