@@ -4,6 +4,22 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-09
+
+### CI green again: gzip responder lost the start message under Starlette 1.10
+
+**Why**: the `verify` job had been red on main since at least 2026-12-03, with 145 to 147 failures of `AssertionError: Received "http.response.body" without "http.response.start".` from Starlette's TestClient (run 47779288026 on fc56397). Every PR showed the same failures, which hid its own. `requirements.txt` pins `fastapi==0.139.2` but lets starlette, httpx and anyio float. CI installed starlette 1.10.0; the local venv has 1.3.1, where the suite passes.
+
+**Root cause** (`backend/api.py` `_WholeBodyGZipResponder`): to pass streaming and small bodies through uncompressed, the responder set Starlette's `content_type_is_excluded = True` after the parent `GZipResponder` had already seen `http.response.start`. In Starlette 1.3.1 the parent holds the start message and sends it with the first excluded body, so the late flag worked. In 1.10.0 the parent sends the start message at start time only when the type is already excluded, and an excluded body is just forwarded. With the flag set late, the start message was never sent. Every response under 1000 bytes, and every response without a Content-Length, lost it; that is most of the API.
+
+**Fix**: the responder decides at `http.response.start` and sends a pass-through response itself (start and bodies, untouched). Only a response it will compress reaches the parent, so it no longer depends on a private Starlette flag. Starlette is not pinned: the code works on both versions.
+
+**Also fixed**:
+- `tests/test_compression.py`: Starlette 1.10's CORS middleware adds `Vary: Origin` to every response, so the hashed-asset test checks that `Vary` contains `Accept-Encoding` instead of being equal to it.
+- `tests/test_scan_worker.py::test_jobs_run_in_a_low_priority_process` failed on the runner with `assert 0 >= 10`, while the worker pid differed from the test's. The ping reported `os.nice(0)`, which returns whatever libc `nice()` returns; a CPython build that could not probe for the old BSD `nice()` (0 on success) passes that 0 through. The ping now reports `os.getpriority(PRIO_PROCESS, 0)`, and `main()` logs when lowering the priority fails instead of ignoring it. This was not reproduced here (Homebrew and Apple Python both return the new value); the PR's CI run is the check.
+
+**Verified**: `make verify` (875 passed, Vite build) with starlette 1.3.1 / httpx 0.28.1 / anyio 4.14.2 and with starlette 1.10.0 / httpx 0.29.0 / anyio 4.16.0, the versions CI installs.
+
 ## 2026-12-07
 
 ### Weekly review and build check answer without waiting for git (roadmap 1a)
