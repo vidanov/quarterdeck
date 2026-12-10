@@ -3,6 +3,9 @@ name: CI
 on:
   push:
   pull_request:
+  # Weekly, for the `latest` job below.
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -25,6 +28,9 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            constraints.txt
 
       - name: Set up Node
         uses: actions/setup-node@v6
@@ -37,10 +43,48 @@ jobs:
         run: brew install tmux
 
       - name: Install Python dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt -c constraints.txt
 
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
 
       - name: Verify
         run: make verify
+
+  # The same checks on the newest release of every dependency, without
+  # constraints.txt. A failure here means an upstream release breaks us:
+  # fix the code, or hold that package in constraints.txt, before running
+  # `make constraints`. It runs weekly, so `verify` stays the merge signal.
+  latest:
+    if: github.event_name == 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install tmux
+        run: brew install tmux
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      - name: Verify on the newest releases
+        run: make verify CONSTRAINTS=
+
+      - name: Show what was installed
+        if: always()
+        run: venv/bin/pip freeze

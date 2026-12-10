@@ -137,7 +137,9 @@ class TestServeFrontend:
         assert r.status_code == 200
         assert r.headers["cache-control"] == "public, max-age=31536000, immutable"
         assert r.headers["content-encoding"] == "gzip"
-        assert r.headers["vary"] == "Accept-Encoding"
+        # Starlette 1.10's CORS middleware also adds "Origin" to every response.
+        vary = [v.strip() for v in r.headers["vary"].split(",")]
+        assert "Accept-Encoding" in vary
         assert r.text == (dist / "assets" / "index-abc123.js").read_text()
 
     def test_compressed_once_per_build(self, dist, client, monkeypatch):
