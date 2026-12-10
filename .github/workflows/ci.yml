@@ -42,5 +42,8 @@ jobs:
       - name: Install frontend dependencies
         run: npm --prefix frontend ci
 
+      - name: Probe process priority (temporary)
+        run: python scripts/ci-nice-probe.py
+
       - name: Verify
         run: make verify
