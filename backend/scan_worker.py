@@ -334,10 +334,7 @@ def _job_delivery(req: dict) -> dict:
 
 
 def _job_ping(_req: dict) -> dict:
-    # getpriority, not os.nice(0): CPython returns what libc nice() returns,
-    # and a build that could not probe for the old BSD nice() (which returns
-    # 0 on success) reports 0 although the priority was lowered. On the CI
-    # macOS runner (CPython from actions/setup-python) the ping reported 0.
+    # The real priority, read the same way main() set it.
     return {"pid": os.getpid(), "nice": os.getpriority(os.PRIO_PROCESS, 0)}
 
 
@@ -351,7 +348,11 @@ JOBS = {
 
 def main() -> None:
     try:
-        os.nice(NICE)
+        # setpriority, not os.nice: on the python.org CPython build (the one
+        # actions/setup-python installs) os.nice(10) returns 0 and leaves the
+        # priority at 0, without an error. Never lower an inherited nice value.
+        os.setpriority(os.PRIO_PROCESS, 0,
+                       max(NICE, os.getpriority(os.PRIO_PROCESS, 0)))
     except OSError as exc:
         print(f"scan worker: could not lower priority: {exc}", file=sys.stderr)
     # Replies own the real stdout. Anything else printed (the backend modules
