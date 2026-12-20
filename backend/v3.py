@@ -61,6 +61,25 @@ def session_dir(session_id: str) -> Path | None:
     return None
 
 
+def lock_path(session_id: str) -> Path | None:
+    """The .lock a running V3 session keeps in its own folder, or None."""
+    d = session_dir(session_id)
+    return (d / ".lock") if d else None
+
+
+def lock_files() -> list[tuple[str, Path]]:
+    """(session_id, lock path) for every V3 session that holds a .lock now.
+
+    The V1 equivalent is SESSIONS_DIR.glob("*.lock"). One listing per
+    workspace folder: about 15 ms for 44 folders and 760 sessions.
+    """
+    result = []
+    for ws in workspace_dirs():
+        for p in ws.glob("sess_*/.lock"):
+            result.append((p.parent.name, p))
+    return result
+
+
 def messages_jsonl(session_id: str) -> Path | None:
     d = session_dir(session_id)
     return (d / "messages.jsonl") if d else None

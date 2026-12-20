@@ -21,6 +21,7 @@ import time
 import uuid
 from pathlib import Path
 
+from . import v3 as _v3
 from .cache import LruCache, cached_json
 from .config import (
     CAPTURE_LINES,
@@ -764,8 +765,23 @@ def _read_meta(session_id: str) -> dict | None:
         return None
 
 
+def _lock_path(session_id: str) -> Path:
+    """V1/V2 keep <id>.lock in SESSIONS_DIR; V3 keeps .lock in its own folder."""
+    if _v3.is_v3_session(session_id):
+        p = _v3.lock_path(session_id)
+        if p:
+            return p
+    return SESSIONS_DIR / f"{session_id}.lock"
+
+
+def _lock_files() -> list[tuple[str, Path]]:
+    """(session_id, lock path) for every session holding a .lock, V1 and V3."""
+    v1 = [(p.stem, p) for p in SESSIONS_DIR.glob("*.lock")] if SESSIONS_DIR.exists() else []
+    return v1 + _v3.lock_files()
+
+
 def _read_lock(session_id: str) -> dict | None:
-    path = SESSIONS_DIR / f"{session_id}.lock"
+    path = _lock_path(session_id)
     try:
         return json.loads(path.read_text())
     except (json.JSONDecodeError, OSError):
@@ -818,8 +834,9 @@ def _correlate(root_pid: int, claimed: set[str]) -> str | None:
     """
     tree = _process_tree()
     candidates = []
-    for lock_path in SESSIONS_DIR.glob("*.lock"):
-        session_id = lock_path.stem
+    # V3 locks too: a chat dispatched on the V3 engine writes its lock in its
+    # own folder, and without it the card stayed "Starting…" for good.
+    for session_id, _lock in _lock_files():
         if session_id in claimed:
             continue
         lock = _read_lock(session_id)
@@ -1495,7 +1512,7 @@ def kill(session_id: str, graceful: bool = True, timeout: float = 8.0) -> dict:
     existed = session_exists(name)
     mode = "none"
     if existed:
-        lock_path = SESSIONS_DIR / f"{session_id}.lock"
+        lock_path = _lock_path(session_id)
         if graceful and not pane_dead(name):
             send_text(session_id, "/quit")
             deadline = time.time() + timeout
