@@ -118,7 +118,7 @@ cd quarterdeck
 
 python3 -m venv venv
 source venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt
 
 cd frontend && npm install && npm run build && cd ..
 

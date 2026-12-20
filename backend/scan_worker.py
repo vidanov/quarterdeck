@@ -334,7 +334,8 @@ def _job_delivery(req: dict) -> dict:
 
 
 def _job_ping(_req: dict) -> dict:
-    return {"pid": os.getpid(), "nice": os.nice(0)}
+    # The real priority, read the same way main() set it.
+    return {"pid": os.getpid(), "nice": os.getpriority(os.PRIO_PROCESS, 0)}
 
 
 JOBS = {
@@ -347,9 +348,13 @@ JOBS = {
 
 def main() -> None:
     try:
-        os.nice(NICE)
-    except OSError:
-        pass
+        # setpriority, not os.nice: on the python.org CPython build (the one
+        # actions/setup-python installs) os.nice(10) returns 0 and leaves the
+        # priority at 0, without an error. Never lower an inherited nice value.
+        os.setpriority(os.PRIO_PROCESS, 0,
+                       max(NICE, os.getpriority(os.PRIO_PROCESS, 0)))
+    except OSError as exc:
+        print(f"scan worker: could not lower priority: {exc}", file=sys.stderr)
     # Replies own the real stdout. Anything else printed (the backend modules
     # print diagnostics) goes to stderr, which is the server's log.
     reply_fd = os.dup(1)
