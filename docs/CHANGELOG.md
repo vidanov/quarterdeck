@@ -4,6 +4,35 @@ Completed work, extracted from the roadmap on 2026-07-28. Organized by area.
 
 ---
 
+## 2026-12-09
+
+### CI green again: gzip responder lost the start message under Starlette 1.10
+
+**Why**: the `verify` job had been red on main since at least 2026-12-03, with 145 to 147 failures of `AssertionError: Received "http.response.body" without "http.response.start".` from Starlette's TestClient (run 47779288026 on fc56397). Every PR showed the same failures, which hid its own. `requirements.txt` pins `fastapi==0.139.2` but lets starlette, httpx and anyio float. CI installed starlette 1.10.0; the local venv has 1.3.1, where the suite passes.
+
+**Root cause** (`backend/api.py` `_WholeBodyGZipResponder`): to pass streaming and small bodies through uncompressed, the responder set Starlette's `content_type_is_excluded = True` after the parent `GZipResponder` had already seen `http.response.start`. In Starlette 1.3.1 the parent holds the start message and sends it with the first excluded body, so the late flag worked. In 1.10.0 the parent sends the start message at start time only when the type is already excluded, and an excluded body is just forwarded. With the flag set late, the start message was never sent. Every response under 1000 bytes, and every response without a Content-Length, lost it; that is most of the API.
+
+**Fix**: the responder decides at `http.response.start` and sends a pass-through response itself (start and bodies, untouched). Only a response it will compress reaches the parent, so it no longer depends on a private Starlette flag. Starlette is not pinned: the code works on both versions.
+
+**Also fixed**:
+- `tests/test_compression.py`: Starlette 1.10's CORS middleware adds `Vary: Origin` to every response, so the hashed-asset test checks that `Vary` contains `Accept-Encoding` instead of being equal to it.
+- `tests/test_scan_worker.py::test_jobs_run_in_a_low_priority_process` failed on the runner with `assert 0 >= 10`: the scan worker really ran at priority 0 there. A probe step on the runner showed why. On the python.org CPython build that `actions/setup-python` installs, `os.nice(10)` returns 0 and leaves the priority at 0, without an error; `os.setpriority(PRIO_PROCESS, 0, 15)` works. Homebrew's and Apple's Python, which the dev setup and the app use, lower it with either call, so this was not reproducible here. `main()` now calls `os.setpriority` (never below an inherited nice value) and logs when that fails; the ping reports `os.getpriority`.
+
+**Verified**: `make verify` (875 passed, Vite build) with starlette 1.3.1 / httpx 0.28.1 / anyio 4.14.2 and with starlette 1.10.0 / httpx 0.29.0 / anyio 4.16.0, the versions CI installs. On the PR's CI the Starlette fix alone left one failure, the scan-worker test (868 passed).
+
+### Python dependencies held to exact versions (`constraints.txt`)
+
+**Why**: the red week above came from packages nobody chose: `requirements.txt` names what we use, and pip resolved starlette, httpx and anyio to whatever was newest that day.
+
+**Change**:
+- `constraints.txt` (new) holds the exact version of all 39 packages a fresh install resolves to, frozen from the starlette 1.10.0 venv that passed `make verify`. Resolved on macOS arm64 and Python 3.14, as CI and the app run.
+- `make venv`, `make bootstrap`, the CI install step and the README install line use `-c constraints.txt`. CI's tests run in the `venv/` that `make verify` creates, so the Makefile is what holds CI to it. The pip cache key now includes the file.
+- `make constraints` re-resolves `requirements.txt` to the newest releases in a fresh venv and rewrites the file, keeping its header.
+- The Makefile takes `PYTHON` (default `python3.14` when present), because a bare `python3` on macOS is Apple's 3.9.
+- A weekly CI job, `latest` (Mondays 05:17 UTC), runs `make verify CONSTRAINTS=` on the newest releases and prints what it installed. An upstream break shows up there first, while `verify` stays green.
+
+**Verified**: a fresh `make venv` installs exactly the versions in `constraints.txt`; `make verify` on it: 875 passed, Vite build. `make constraints` regenerates an identical file today. The `latest` job has not run yet; its first run is the next Monday schedule.
+
 ## 2026-12-07
 
 ### Weekly review and build check answer without waiting for git (roadmap 1a)

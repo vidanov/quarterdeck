@@ -528,14 +528,26 @@ class _WholeBodyGZipResponder(GZipResponder):
     (BaseHTTPMiddleware) re-send every body as a stream, and Starlette applies
     minimum_size only to a body sent in one piece, so a 400-byte answer was
     being gzipped.
+
+    A pass-through response is sent here, start message included, and never
+    reaches the parent. Do not flip the parent's `content_type_is_excluded`
+    after it has seen the start message: Starlette 1.3 sent the held start
+    with the first body, Starlette 1.10 sends it only at start time, so the
+    flag flipped late lost the start and every small answer broke
+    ('Received "http.response.body" without "http.response.start"').
     """
 
+    _pass_through = False
+
     async def send_with_compression(self, message: Message) -> None:
-        await super().send_with_compression(message)
         if message["type"] == "http.response.start":
-            length = StarletteHeaders(raw=message["headers"]).get("content-length")
-            if length is None or not length.isdigit() or int(length) < self.minimum_size:
-                self.content_type_is_excluded = True  # pass the body through as sent
+            length = StarletteHeaders(raw=message.get("headers", [])).get("content-length")
+            self._pass_through = (length is None or not length.isdigit()
+                                  or int(length) < self.minimum_size)
+        if self._pass_through:
+            await self.send(message)  # the body exactly as sent, uncompressed
+            return
+        await super().send_with_compression(message)
 
 
 class _WholeBodyGZip(GZipMiddleware):

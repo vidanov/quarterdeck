@@ -1,0 +1,50 @@
+# Exact versions of every Python package, direct and transitive, that CI and
+# `make venv` install. requirements.txt names what we use; this file fixes
+# what pip resolves it to. Without it starlette, httpx and anyio floated, and
+# starlette 1.10.0 kept main's CI red for a week (docs/CHANGELOG.md, 2026-12-09).
+#
+# Refresh: `make constraints` resolves requirements.txt to the newest versions
+# in a fresh venv and rewrites this file; then run `make verify` and commit.
+# The weekly `latest` CI job installs without this file, so it fails first
+# when a new upstream release breaks us.
+#
+# Resolved on macOS arm64, Python 3.14 (the CI runner and the app).
+altgraph==0.17.5
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+bottle==0.13.5
+certifi==2026.11.20
+click==8.5.1
+fastapi==0.139.2
+h11==0.16.0
+httpcore==1.0.9
+httpcore2==2.18.1
+httpx==0.29.0
+httpx2==2.18.1
+idna==3.21
+iniconfig==2.3.1
+macholib==1.16.4
+packaging==26.4
+pluggy==1.7.0
+proxy_tools==0.1.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+Pygments==2.21.0
+pyinstaller==6.21.0
+pyinstaller-hooks-contrib==2026.11
+pyobjc-core==13.1
+pyobjc-framework-Cocoa==13.1
+pyobjc-framework-Quartz==13.1
+pyobjc-framework-Security==13.1
+pyobjc-framework-WebKit==13.1
+pytest==8.4.1
+pywebview==5.3.2
+qrcode==8.2
+starlette==1.10.0
+truststore==0.10.5
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+uvicorn==0.51.0
+watchdog==6.0.0
+websockets==14.1
